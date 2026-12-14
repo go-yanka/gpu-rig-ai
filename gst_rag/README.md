@@ -1,0 +1,87 @@
+# GST Research RAG
+
+A fresh, GST-only retrieval system over official CBIC documents, built in December 2026. It answers questions about Indian GST with verbatim citations. It says what was in force on a given date, and it abstains rather than guesses.
+
+This replaces nothing: the earlier all-CBIC project (`rag/`, `reingest_spec/`, `pilot/`) is parked.
+
+## What's in the corpus
+
+All pulled from taxinformation.cbic.gov.in on 14 Dec 2026 (`acquire.py`):
+
+| Source | Documents |
+|---|---|
+| Notifications, 8 GST series (Central Tax, CT (Rate), IGST, IGST (Rate), UTGST, UTGST (Rate), Compensation Cess, Cess (Rate)) | 1,318, including 80 corrigenda |
+| Circulars | 282 |
+| Instructions | 44 |
+| Orders (incl. Removal of Difficulty) | 39 |
+| Acts, section by section (CGST, IGST, UTGST, Compensation Cess, 101st Amendment, J&K extensions, 2023 amendment acts) | 305 sections |
+| Rules, section by section (CGST, IGST, Compensation Cess, Settlement of Funds, UTGST) | 273 sections |
+| Forms | 237 (metadata only so far) |
+
+- **Downloaded:** 2,245 files, 462 MB.
+- **Server-side gaps:** 3 files the server won't return (30/2017-CT and 2 corrigenda), and 13 listings with no file.
+- **Scanned:** 18 documents are image-only and are OCRed with Tesseract (`ocr.py`).
+
+Acts and Rules come from the site's **section pages**, not the whole-Act PDFs. The PDFs are years stale (the CGST Act PDF is as of Sep 2022). The section pages are current and carry every amendment footnote with its "w.e.f." date.
+
+## How it works
+
+```
+CBIC API ──acquire──> raw PDFs / section HTML
+         ──parse────> text + tables + amendment footnotes (parse.py, ocr.py)
+         ──build────> provision-level units with citation headers (build_units.py)
+         ──index────> keyword (SQLite FTS5 + legal citation keys) + meaning (Qwen3-Embedding) (index.py)
+rate notifications ──> point-in-time rate table with amendment replay (rates.py)
+CBIC history + notification text ──> merged amendment graph (amendments.py)
+
+question ─> issue spotting (LLM) ─> per-issue hybrid search, statute share, date filter
+         ─> rate rows if a rate is asked ─> answer from sources only ─> verify every quote
+         ─> verified / partly / not supported / not found (pipeline.py)
+```
+
+### Design choices, each from the late-2026 research (see the project review)
+
+- **Structure-aware units.** One Act/Rule section, or one top-level sub-section with its clauses and provisos, per unit; notifications and circulars in paragraph groups. Fixed-size windows lost to structural chunking on statute benchmarks.
+- **Deterministic citation headers** ("CGST Act, 2017, Section 16(2) — Eligibility and conditions…") are indexed with the text. They're written by code, so they can't hallucinate.
+- **Legal citation keys.** "s.16(2)(aa)", "section 16 (2)(aa)", "9/2025-CT(R)" and "Notification 9 of 2025" all normalise to the same tokens. A circular number like 164/20/2021-GST is never mistaken for notification 20/2021.
+- **Hybrid search** (keyword + meaning, rank fusion). BM25 was the biggest single gain last time.
+- **Statute share.** Circulars quote sections constantly and crowd out the section itself, so 40% of result slots are reserved for Act/Rule text.
+- **Rates come from a table, not text search.**
+  - Base schedules: 1/2017-CT(R) until 21 Sep 2025, and 9/2025-CT(R) (GST 2.0) from 22 Sep 2025. Each parsed with complete S.No. sequences.
+  - Amending notifications are **replayed** by their effective date (insert / omit / substitute rows or whole schedules). For example, cigarettes move to 40% from 1 Feb 2026 under 19/2025-CT(R).
+  - Where an amendment's wording isn't parsed yet, the row is flagged with the amending text instead of being silently left at the old rate.
+- **Amendment graph.** CBIC's own records are merged with links read from the notification text. CBIC's records lag: they list nothing for 9/2025 even though three later notifications amend it.
+- **Point-in-time.** Documents issued after the as-of date are excluded, and the rate table is date-aware.
+- **Verification.** Every quote is checked against its source, and notifications cited in an answer but absent from the corpus are flagged. No verified quote means low confidence; the sources not answering means "not found".
+
+## Evaluation (`eval/`)
+
+`gold_v0.jsonl` has 336 questions. **None were generated from our own passages**; that leak inflated the old project's scores.
+- **90 curated** questions, 13 of which must be refused, with expected sections and wrong answers to avoid.
+- **34 official CBIC rate FAQs.**
+- **212 official CBIC sector FAQs.**
+
+The FAQs date from 2017–19, so each carries an as-of date, and all items stay `needs_review` until Vinay confirms them in the tester UI.
+
+`run_retrieval.py` scores retrieval deterministically: is an expected provision in the top k? Answer quality needs the LLM and Vinay's ratings.
+
+## Run it
+
+```bash
+pip install requests pymupdf beautifulsoup4 lxml numpy torch sentence-transformers fastapi uvicorn httpx pyyaml
+python gst_rag/acquire.py inventory && python gst_rag/acquire.py download && python gst_rag/acquire.py history
+python gst_rag/parse.py && python gst_rag/ocr.py          # ocr needs tesseract
+python gst_rag/build_units.py && python gst_rag/index.py build
+python gst_rag/amendments.py && python gst_rag/rates.py build
+python gst_rag/eval/run_retrieval.py --k 10
+
+# tester service (needs an OpenAI-compatible LLM: Ollama, LM Studio, llama.cpp, vLLM or hosted)
+echo '{"vinay": "<random key>"}' > tokens.json
+GST_TOKENS=tokens.json GST_ADMIN_TOKEN=<secret> LLM_URL=http://127.0.0.1:11434 LLM_MODEL=qwen3:8b \
+  python -m uvicorn server:app --app-dir gst_rag --port 9700
+# open http://localhost:9700/?t=<key>
+```
+
+Without a model, `python gst_rag/dev/mock_llm.py --port 9555` with `LLM_URL=http://127.0.0.1:9555` exercises the plumbing. Its answers are fake.
+
+`gst_rag/data/` (about 0.5 GB) is git-ignored and can be rebuilt from CBIC with the commands above.

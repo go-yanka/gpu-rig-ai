@@ -29,6 +29,7 @@ DB = DATA / 'index.sqlite'
 VEC = DATA / 'dense.npy'
 VEC_IDS = DATA / 'dense_ids.json'
 DEFAULT_MODEL = 'Qwen/Qwen3-Embedding-0.6B'
+STATUTE_SHARE = float(os.environ.get('STATUTE_SHARE', '0.4'))
 MAX_TOKENS = 512  # 95% of units are under ~400 tokens; caps attention cost on CPU
 # bfloat16 ran 4x faster than float32 on the CPUs this was built on; override with EMBED_DTYPE=float32
 EMBED_DTYPE = os.environ.get('EMBED_DTYPE', 'bfloat16')
@@ -76,6 +77,19 @@ def legal_keys(text: str, query: bool = False) -> str:
     return ' '.join(dict.fromkeys(keys))
 
 
+def load_model(name: str):
+    """Load from the local cache first (Hugging Face rate-limits anonymous hub checks)."""
+    import torch
+    from sentence_transformers import SentenceTransformer
+    kw = dict(device='cpu', model_kwargs={'dtype': getattr(torch, EMBED_DTYPE)})
+    try:
+        m = SentenceTransformer(name, local_files_only=True, **kw)
+    except Exception:
+        m = SentenceTransformer(name, **kw)
+    m.max_seq_length = MAX_TOKENS
+    return m
+
+
 def _units() -> list[dict]:
     return [json.loads(l) for l in (DATA / 'units.jsonl').open(encoding='utf-8')]
 
@@ -104,7 +118,6 @@ def build(dense: bool, model_name: str, batch: int) -> None:
 
 def build_dense(units: list[dict], model_name: str, batch: int) -> None:
     import torch
-    from sentence_transformers import SentenceTransformer
     cache_f = DATA / f'dense_cache_{model_name.replace("/", "_")}.npz'
     cache = {}
     if cache_f.exists():
@@ -115,8 +128,7 @@ def build_dense(units: list[dict], model_name: str, batch: int) -> None:
     print(f'dense: {len(units) - len(todo)} cached, {len(todo)} to embed with {model_name}', flush=True)
     if todo:
         torch.set_num_threads(max(1, torch.get_num_threads()))
-        m = SentenceTransformer(model_name, device='cpu', model_kwargs={'dtype': getattr(torch, EMBED_DTYPE)})
-        m.max_seq_length = MAX_TOKENS
+        m = load_model(model_name)
         t0 = time.time()
         order = sorted(todo, key=lambda i: len(_embed_text(units[i])))
         for s in range(0, len(order), batch):
@@ -135,10 +147,32 @@ def build_dense(units: list[dict], model_name: str, batch: int) -> None:
     print(f'dense index: {len(units)} x {len(next(iter(cache.values())))}')
 
 
+STATUTE_KINDS = ('act_section', 'rule_section')
+
+
+def apply_statute_share(ranked: list, k: int, is_statute, share: float = None) -> list:
+    """Reorder so at least `share` of the top k are statute units, if any were retrieved.
+
+    Circulars and notifications quote sections constantly, so they crowd the Act/Rule
+    text itself out of the top k."""
+    share = STATUTE_SHARE if share is None else share
+    want = int(round(k * share))
+    top = ranked[:k]
+    have = [r for r in top if is_statute(r)]
+    extra = [r for r in ranked[k:] if is_statute(r)][:max(0, want - len(have))]
+    if not extra:
+        return ranked
+    others = [r for r in top if not is_statute(r)][:k - len(have) - len(extra)]
+    chosen = set(map(id, have + others + extra))
+    head = [r for r in ranked if id(r) in chosen]
+    return head + [r for r in ranked if id(r) not in chosen]
+
+
 class Index:
     def __init__(self, model_name: str | None = None):
         self.con = sqlite3.connect(f'file:{DB}?mode=ro', uri=True, check_same_thread=False)
         self.vecs = self.model = None
+        self._kinds: dict[int, str] = {}
         if VEC.exists() and VEC_IDS.exists():
             meta = json.loads(VEC_IDS.read_text())
             self.vecs = np.load(VEC).astype(np.float32)
@@ -147,11 +181,13 @@ class Index:
 
     def _model(self):
         if self.model is None:
-            import torch
-            from sentence_transformers import SentenceTransformer
-            self.model = SentenceTransformer(self.model_name, device='cpu', model_kwargs={'dtype': getattr(torch, EMBED_DTYPE)})
-            self.model.max_seq_length = MAX_TOKENS
+            self.model = load_model(self.model_name)
         return self.model
+
+    def _kind(self, rowid: int) -> str:
+        if rowid not in self._kinds:
+            self._kinds[rowid] = self.unit(rowid)['kind']
+        return self._kinds[rowid]
 
     def unit(self, rowid: int) -> dict:
         return json.loads(self.con.execute('SELECT json FROM unit WHERE rowid=?', (rowid,)).fetchone()[0])
@@ -173,14 +209,17 @@ class Index:
         top = np.argpartition(-sims, min(n, len(sims) - 1))[:n]
         return [int(i) + 1 for i in top[np.argsort(-sims[top])]]
 
-    def search(self, q: str, k: int = 20, n: int = 100) -> list[dict]:
+    def search(self, q: str, k: int = 20, n: int = 100, statute_share: float = STATUTE_SHARE) -> list[dict]:
         lists = [self.keyword(q, n), self.dense(q, n)]
         score: dict[int, float] = {}
         for lst in lists:
             for rank, rid in enumerate(lst):
                 score[rid] = score.get(rid, 0.0) + 1.0 / (60 + rank + 1)
+        ranked = sorted(score, key=score.get, reverse=True)
+        if statute_share:
+            ranked = apply_statute_share(ranked, k, lambda r: self._kind(r) in STATUTE_KINDS, statute_share)
         out = []
-        for rid in sorted(score, key=score.get, reverse=True)[:k]:
+        for rid in ranked[:k]:
             u = self.unit(rid)
             u['score'] = round(score[rid], 5)
             u['found_by'] = [name for name, lst in zip(('keyword', 'meaning'), lists) if rid in lst]

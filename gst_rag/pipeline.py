@@ -137,8 +137,10 @@ def retrieve(question: str, queries: list[str], as_of: str) -> list[dict]:
                 continue  # not yet issued on the as-of date
             score[u['unit_id']] = score.get(u['unit_id'], 0) + 1 / (60 + rank + 1)
             best.setdefault(u['unit_id'], u)
+    ranked = idx.apply_statute_share(sorted(score, key=score.get, reverse=True), K_ANSWER,
+                                     lambda u: best[u]['kind'] in idx.STATUTE_KINDS)
     out = []
-    for uid in sorted(score, key=score.get, reverse=True)[:K_ANSWER]:
+    for uid in ranked[:K_ANSWER]:
         u = dict(best[uid])
         u['fused'] = round(score[uid], 5)
         u['amended_by'] = hist.chain(u['doc_id'], as_of) if u['kind'] in ('notification', 'circular') else []
