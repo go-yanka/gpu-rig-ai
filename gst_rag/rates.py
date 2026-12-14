@@ -113,7 +113,9 @@ def build() -> None:
     con.executescript("""
     CREATE TABLE base (number TEXT PRIMARY KEY, doc_id TEXT, valid_from TEXT, valid_to TEXT, rates TEXT);
     CREATE TABLE row (id INTEGER PRIMARY KEY, base TEXT, schedule TEXT, cgst_rate REAL, sno TEXT, hsn TEXT,
-                      description TEXT, page INTEGER);
+                      description TEXT, page INTEGER, valid_from TEXT, valid_to TEXT,
+                      created_by TEXT, closed_by TEXT);
+    CREATE TABLE replay_log (base TEXT, by_number TEXT, effective TEXT, op TEXT, schedule TEXT, sno TEXT, detail TEXT);
     CREATE VIRTUAL TABLE row_fts USING fts5(description, hsn, content='row', content_rowid='id', tokenize='porter unicode61');
     CREATE TABLE amendment (row_id INTEGER, by_number TEXT, by_date TEXT, by_doc_id TEXT, excerpt TEXT);
     """)
@@ -128,28 +130,165 @@ def build() -> None:
         rates, rows = parse_schedules(raw.read_bytes())
         con.execute('INSERT INTO base VALUES (?,?,?,?,?)', (b['number'], rec['doc_id'], b['from'], b['to'], json.dumps(rates)))
         for r in rows:
-            cur = con.execute('INSERT INTO row (base, schedule, cgst_rate, sno, hsn, description, page) VALUES (?,?,?,?,?,?,?)',
-                              (b['number'], r['schedule'], r['cgst_rate'], r['sno'], r['hsn'], r['description'], r['page']))
+            cur = con.execute('INSERT INTO row (base, schedule, cgst_rate, sno, hsn, description, page, valid_from, '
+                              'valid_to, created_by) VALUES (?,?,?,?,?,?,?,?,?,?)',
+                              (b['number'], r['schedule'], r['cgst_rate'], r['sno'], r['hsn'], r['description'], r['page'],
+                               b['from'], b['to'], b['number']))
             con.execute('INSERT INTO row_fts (rowid, description, hsn) VALUES (?,?,?)',
                         (cur.lastrowid, r['description'], r['hsn'] + ' ' + r['hsn'].replace(' ', '')))
         print(f"{b['number']}: {len(rows)} rows, schedules {sorted(set(r['schedule'] for r in rows), key=_ROMAN.get)}, rates {rates}")
-        # amendments listed by CBIC for this base, matched to rows by Schedule + S.No.
-        amenders = [h for h in hist if h['amended_doc_id'] == rec['doc_id']]
+        # amendments to this base: CBIC's records + links read from notification text
+        import amendments as am
+        import pymupdf
+        by_doc = {r['doc_id']: r for r in inv}
+        amenders = [e for e in am.chain(am.key_for_doc(rec['doc_id']) or '') if e['by_doc_id'] in by_doc]
         n_links = 0
-        for h in amenders:
-            src = DATA / 'raw' / h['by_path'] if h.get('by_path') else None
-            if not src or not src.exists():
+        for e in amenders:
+            src = DATA / 'raw' / (by_doc[e['by_doc_id']].get('path_en') or '')
+            if not src.is_file():
                 continue
-            import pymupdf
             text = ' '.join(p.get_text() for p in pymupdf.open(src))
             for row_id, sch, sno in con.execute('SELECT id, schedule, sno FROM row WHERE base=?', (b['number'],)).fetchall():
                 ex = _amend_mentions(text, sch, sno)
                 if ex:
-                    con.execute('INSERT INTO amendment VALUES (?,?,?,?,?)', (row_id, h['by_number'], h['by_date'], h['by_cbic_id'], ex))
+                    con.execute('INSERT INTO amendment VALUES (?,?,?,?,?)',
+                                (row_id, by_doc[e['by_doc_id']]['number'], e['date'], e['by_doc_id'], ex))
                     n_links += 1
-        print(f'   amendments: {len(amenders)} amending notifications listed by CBIC, {n_links} row-level links')
+        print(f'   amendments: {len(amenders)} amending notifications (CBIC records + text), {n_links} row-level links')
+        stats = replay(con, b, rates, [(by_doc[e['by_doc_id']], e) for e in amenders])
+        print(f'   replay: {stats}')
     con.commit()
     con.close()
+
+
+# ---------------------------------------------------------------- amendment replay
+_MONTH = {m: i for i, m in enumerate(['january', 'february', 'march', 'april', 'may', 'june', 'july', 'august',
+                                      'september', 'october', 'november', 'december'], 1)}
+_FORCE = re.compile(r'(?:come|came)\s+into\s+force\s+(?:on|with\s+effect\s+from)\s+(?:the\s+)?(\d{1,2})\s*(?:st|nd|rd|th)?\s*'
+                    r'(?:day\s+of\s+)?([A-Za-z]+),?\s*(\d{4})', re.I)
+_SCH_CTX = re.compile(r'Schedule\s*[–—-]?\s*([IVX]+)\b', re.I)
+_OMIT_SCH = re.compile(r'(?:the\s+)?Schedule\s*[–—-]?\s*([IVX]+)\s*(?:[–—-]\s*[\d.]+\s*%)?\s*,?\s*and\s+the\s+entries\s+'
+                       r'relating\s+thereto\s+shall\s+be\s+omitted', re.I)
+_OMIT_ROW = re.compile(r'S\.?\s*No\.?\s*(\d{1,4}[A-Z]{0,2})\s*(?:,|and)?\s*(?:and\s+)?the\s+entries\s+relating\s+thereto\s*,?\s*'
+                       r'shall\s+be\s+omitted', re.I)
+_INSERT = re.compile(r'after\s+S\.?\s*No\.?\s*(\d{1,4}[A-Z]{0,2})\s*(?:and\s+the\s+entries\s+relating\s+thereto)?\s*,?\s*'
+                     r'the\s+following\s+(?:S\.?\s*Nos?\.?|serial\s+numbers?)\s+and\s+(?:the\s+)?entries\s+shall\s+be\s+inserted', re.I)
+_SUBST_ROW = re.compile(r'for\s+S\.?\s*No\.?\s*(\d{1,4}[A-Z]{0,2})\s*and\s+the\s+entries\s+relating\s+thereto\s*,?\s*'
+                        r'the\s+following\s+(?:S\.?\s*No\.?|serial\s+number)\s+and\s+(?:the\s+)?entries\s+shall\s+be\s+substituted', re.I)
+_SUBST_WORDS = re.compile(r'(?:against|in)\s+S\.?\s*No\.?\s*(\d{1,4}[A-Z]{0,2})\s*,\s*in\s+column\s*\(3\)\s*,\s*for\s+the\s+'
+                          r'(?:words?|figures?)[^“"]*[“"](.+?)[”"]\s*,?\s*the\s+(?:words?|figures?)[^“"]*[“"](.+?)[”"]\s*shall\s+be\s+substituted', re.I)
+_QUOTE = re.compile(r'[“"](.+?)[”"]', re.S)
+_ENTRY = re.compile(r'(\d{1,4}[A-Z]{0,2})\s*\.\s+(.+?)(?=;\s*\d{1,4}[A-Z]{0,2}\s*\.\s|;?\s*$)', re.S)
+_HSN = re.compile(r'^((?:\d[\d ]*\d|\d{2})(?:\s*(?:,|or|and)\s*\d[\d ]*\d)*(?:\s*\[?\(other than[^)]*\)\]?)?)\s+(.*)$', re.S)
+
+
+def _effective(text: str, issued: str | None) -> str | None:
+    m = _FORCE.search(text)
+    if m and m.group(2).lower() in _MONTH:
+        import datetime as _dt
+        try:
+            return _dt.date(int(m.group(3)), _MONTH[m.group(2).lower()], int(m.group(1))).isoformat()
+        except ValueError:
+            pass
+    return issued
+
+
+def _day_before(d: str) -> str:
+    import datetime as _dt
+    return (_dt.date.fromisoformat(d) - _dt.timedelta(days=1)).isoformat()
+
+
+def _entries(block: str) -> list[tuple[str, str, str]]:
+    out = []
+    for m in _ENTRY.finditer(re.sub(r'\s+', ' ', block).strip()):
+        sno, rest = m.group(1), m.group(2).strip().rstrip(';').strip()
+        h = _HSN.match(rest)
+        out.append((sno, h.group(1).strip() if h else '', (h.group(2) if h else rest).strip()))
+    return out
+
+
+def replay(con, base: dict, rates: dict, amenders: list) -> dict:
+    """Apply insert / omit / substitute operations of each amending notification, in effective-date order."""
+    import pymupdf
+    stats = {'ops': 0, 'notifications_with_ops': 0, 'notifications_without_parsed_ops': []}
+    events = []
+    for rec, e in amenders:
+        src = DATA / 'raw' / (rec.get('path_en') or '')
+        if not src.is_file():
+            continue
+        text = re.sub(r'\s+', ' ', ' '.join(p.get_text() for p in pymupdf.open(src)))
+        events.append((_effective(text, rec.get('date')) or '9999-12-31', rec, text))
+    for eff, rec, text in sorted(events, key=lambda x: x[0]):
+        if base['to'] and eff > base['to']:
+            continue
+        num = rec['number']
+        body = text[text.find('hereby'):] if 'hereby' in text else text
+        ops = []
+        for rx, kind in ((_OMIT_SCH, 'omit_schedule'), (_OMIT_ROW, 'omit_row'), (_INSERT, 'insert'),
+                         (_SUBST_ROW, 'substitute_row'), (_SUBST_WORDS, 'substitute_words')):
+            for m in rx.finditer(body):
+                ctx = None
+                for c in _SCH_CTX.finditer(body, 0, m.start() + (len(m.group(0)) if kind == 'omit_schedule' else 0)):
+                    ctx = c.group(1)
+                ops.append((m.start(), kind, m, ctx))
+        ops.sort(key=lambda o: o[0])
+        # quoted entry blocks are consumed in order by the ops that need them
+        blocks = [q.group(1) for q in _QUOTE.finditer(body) if _ENTRY.search(q.group(1))]
+        n_before = stats['ops']
+        for _, kind, m, sch in ops:
+            if kind == 'omit_schedule':
+                sch = m.group(1).upper()
+                n = con.execute('UPDATE row SET valid_to=?, closed_by=? WHERE base=? AND schedule=? AND valid_from <= ? '
+                                'AND (valid_to IS NULL OR valid_to >= ?)',
+                                (_day_before(eff), num, base['number'], sch, eff, eff)).rowcount
+                con.execute('INSERT INTO replay_log VALUES (?,?,?,?,?,?,?)', (base['number'], num, eff, kind, sch, None, f'{n} rows closed'))
+                stats['ops'] += 1
+            elif sch and kind == 'omit_row':
+                _close(con, base, sch, m.group(1), eff, num)
+                con.execute('INSERT INTO replay_log VALUES (?,?,?,?,?,?,?)', (base['number'], num, eff, kind, sch, m.group(1), ''))
+                stats['ops'] += 1
+            elif sch and kind in ('insert', 'substitute_row') and blocks:
+                block = blocks.pop(0)
+                if kind == 'substitute_row':
+                    _close(con, base, sch, m.group(1), eff, num)
+                for sno, hsn, desc in _entries(block):
+                    _insert(con, base, sch, rates.get(sch), sno, hsn, desc, eff, num)
+                con.execute('INSERT INTO replay_log VALUES (?,?,?,?,?,?,?)',
+                            (base['number'], num, eff, kind, sch, m.group(1), block[:300]))
+                stats['ops'] += 1
+            elif sch and kind == 'substitute_words':
+                old = _current(con, base, sch, m.group(1), eff)
+                if old and m.group(2).strip() in old[2]:
+                    _close(con, base, sch, m.group(1), eff, num)
+                    _insert(con, base, sch, old[3], m.group(1), old[1], old[2].replace(m.group(2).strip(), m.group(3).strip()), eff, num)
+                    con.execute('INSERT INTO replay_log VALUES (?,?,?,?,?,?,?)',
+                                (base['number'], num, eff, kind, sch, m.group(1), f'{m.group(2)[:120]} -> {m.group(3)[:120]}'))
+                    stats['ops'] += 1
+        if stats['ops'] > n_before:
+            stats['notifications_with_ops'] += 1
+        else:
+            stats['notifications_without_parsed_ops'].append(num)
+    return stats
+
+
+def _current(con, base, sch, sno, eff):
+    return con.execute('SELECT id, hsn, description, cgst_rate FROM row WHERE base=? AND schedule=? AND sno=? '
+                       'AND valid_from <= ? AND (valid_to IS NULL OR valid_to >= ?) ORDER BY id DESC LIMIT 1',
+                       (base['number'], sch, sno, eff, eff)).fetchone()
+
+
+def _close(con, base, sch, sno, eff, by):
+    cur = _current(con, base, sch, sno, eff)
+    if cur:
+        con.execute('UPDATE row SET valid_to=?, closed_by=? WHERE id=?', (_day_before(eff), by, cur[0]))
+
+
+def _insert(con, base, sch, rate, sno, hsn, desc, eff, by):
+    cur = con.execute('INSERT INTO row (base, schedule, cgst_rate, sno, hsn, description, page, valid_from, valid_to, '
+                      'created_by) VALUES (?,?,?,?,?,?,?,?,?,?)', (base['number'], sch, rate, sno, hsn, desc, None, eff,
+                                                                   base['to'], by))
+    con.execute('INSERT INTO row_fts (rowid, description, hsn) VALUES (?,?,?)',
+                (cur.lastrowid, desc, hsn + ' ' + hsn.replace(' ', '')))
 
 
 def lookup(q: str, on: str | None = None, limit: int = 5) -> list[dict]:
@@ -162,20 +301,32 @@ def lookup(q: str, on: str | None = None, limit: int = 5) -> list[dict]:
     digits = re.sub(r'\D', '', q)
     rows = []
     if digits and len(digits) >= 2 and len(digits) == len(re.sub(r'\s', '', q)):
-        cand = con.execute('SELECT id, hsn FROM row WHERE base=?', (base,)).fetchall()
-        hits = [rid for rid, h in cand if any(digits.startswith(x) or x.startswith(digits)
-                                              for x in re.findall(r'\d{2,8}', h.replace(' ', '')))]
-        rows = hits[:limit]
+        cand = con.execute('SELECT id, hsn FROM row WHERE base=? AND valid_from <= ? AND (valid_to IS NULL OR valid_to >= ?)',
+                           (base, on, on)).fetchall()
+
+        def specificity(h: str) -> int:
+            # exact/longer codes under the query first, then the broader headings it falls under
+            best = -1
+            for code in re.findall(r'\d{2,8}', re.sub(r'(?<=\d) (?=\d)', '', h)):
+                if code.startswith(digits):
+                    best = max(best, 100 - (len(code) - len(digits)))
+                elif digits.startswith(code):
+                    best = max(best, len(code))
+            return best
+        scored = sorted(((specificity(h), rid) for rid, h in cand), reverse=True)
+        rows = [rid for sc, rid in scored if sc >= 0][:limit]
     if not rows:
         words = [w for w in re.findall(r'[A-Za-z]{3,}', q)]
         if words:
             rows = [r[0] for r in con.execute(
-                'SELECT r.id FROM row_fts f JOIN row r ON r.id=f.rowid WHERE row_fts MATCH ? AND r.base=? ORDER BY bm25(row_fts) LIMIT ?',
-                (' OR '.join(f'"{w}"' for w in words), base, limit))]
+                'SELECT r.id FROM row_fts f JOIN row r ON r.id=f.rowid WHERE row_fts MATCH ? AND r.base=? '
+                'AND r.valid_from <= ? AND (r.valid_to IS NULL OR r.valid_to >= ?) ORDER BY bm25(row_fts) LIMIT ?',
+                (' OR '.join(f'"{w}"' for w in words), base, on, on, limit))]
     out = []
     for rid in rows:
-        r = dict(zip(('id', 'base', 'schedule', 'cgst_rate', 'sno', 'hsn', 'description', 'page'),
-                     con.execute('SELECT id, base, schedule, cgst_rate, sno, hsn, description, page FROM row WHERE id=?', (rid,)).fetchone()))
+        cols = ('id', 'base', 'schedule', 'cgst_rate', 'sno', 'hsn', 'description', 'page', 'valid_from', 'valid_to',
+                'created_by', 'closed_by')
+        r = dict(zip(cols, con.execute(f'SELECT {", ".join(cols)} FROM row WHERE id=?', (rid,)).fetchone()))
         r['igst_rate'] = r['cgst_rate'] * 2 if r['cgst_rate'] is not None else None
         r['amendments'] = [dict(zip(('by_number', 'by_date', 'by_doc_id', 'excerpt'), a)) for a in con.execute(
             'SELECT by_number, by_date, by_doc_id, excerpt FROM amendment WHERE row_id=? AND (by_date IS NULL OR by_date <= ?) ORDER BY by_date',

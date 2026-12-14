@@ -16,6 +16,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 import re
 import sqlite3
 import time
@@ -28,6 +29,9 @@ DB = DATA / 'index.sqlite'
 VEC = DATA / 'dense.npy'
 VEC_IDS = DATA / 'dense_ids.json'
 DEFAULT_MODEL = 'Qwen/Qwen3-Embedding-0.6B'
+MAX_TOKENS = 512  # 95% of units are under ~400 tokens; caps attention cost on CPU
+# bfloat16 ran 4x faster than float32 on the CPUs this was built on; override with EMBED_DTYPE=float32
+EMBED_DTYPE = os.environ.get('EMBED_DTYPE', 'bfloat16')
 QUERY_PROMPT = ('Instruct: Given a question about Indian GST law, retrieve the statutory provision, '
                 'notification or circular that answers it\nQuery: ')
 
@@ -111,7 +115,8 @@ def build_dense(units: list[dict], model_name: str, batch: int) -> None:
     print(f'dense: {len(units) - len(todo)} cached, {len(todo)} to embed with {model_name}', flush=True)
     if todo:
         torch.set_num_threads(max(1, torch.get_num_threads()))
-        m = SentenceTransformer(model_name, device='cpu', model_kwargs={'dtype': torch.float32})
+        m = SentenceTransformer(model_name, device='cpu', model_kwargs={'dtype': getattr(torch, EMBED_DTYPE)})
+        m.max_seq_length = MAX_TOKENS
         t0 = time.time()
         order = sorted(todo, key=lambda i: len(_embed_text(units[i])))
         for s in range(0, len(order), batch):
@@ -144,7 +149,8 @@ class Index:
         if self.model is None:
             import torch
             from sentence_transformers import SentenceTransformer
-            self.model = SentenceTransformer(self.model_name, device='cpu', model_kwargs={'dtype': torch.float32})
+            self.model = SentenceTransformer(self.model_name, device='cpu', model_kwargs={'dtype': getattr(torch, EMBED_DTYPE)})
+            self.model.max_seq_length = MAX_TOKENS
         return self.model
 
     def unit(self, rowid: int) -> dict:

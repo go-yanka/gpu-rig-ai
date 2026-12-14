@@ -1,0 +1,202 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>GST Research — Tester</title>
+<link rel="icon" href="data:,">
+<style>
+:root{--bg:#f6f7f9;--card:#fff;--ink:#16202c;--muted:#5b6776;--line:#dfe3e8;--accent:#1f5fbf;--accent-ink:#fff;
+  --hi:#1e7a46;--hi-bg:#e6f4ec;--md:#8a5a00;--md-bg:#fff4dc;--lo:#b3261e;--lo-bg:#fde8e7;--nf:#44505f;--nf-bg:#eceff3;--quote:#f1f5fb;
+  --mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+@media (prefers-color-scheme:dark){:root{--bg:#0f141a;--card:#161d25;--ink:#e6ebf1;--muted:#98a4b3;--line:#2a3441;--accent:#5b9bff;
+  --accent-ink:#08111c;--hi:#6fd39a;--hi-bg:#123223;--md:#f0c060;--md-bg:#352a0f;--lo:#ff8a80;--lo-bg:#3a1714;--nf:#b8c2cf;--nf-bg:#222b36;--quote:#1b2533}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.55 system-ui,-apple-system,"Segoe UI",Roboto,"Noto Sans","Noto Sans Devanagari",sans-serif}
+header{background:var(--card);border-bottom:1px solid var(--line);position:sticky;top:0;z-index:5}
+.bar{max-width:1000px;margin:0 auto;padding:10px 16px;display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.brand{font-weight:700}.brand small{font-weight:500;color:var(--muted);margin-left:6px}
+nav{display:flex;gap:4px;margin-left:auto;flex-wrap:wrap}
+nav button{border:0;background:none;color:var(--muted);padding:8px 11px;border-radius:8px;font:inherit;cursor:pointer}
+nav button[aria-selected=true]{background:var(--quote);color:var(--ink);font-weight:600}
+.who{color:var(--muted);font-size:13px}
+main{max-width:1000px;margin:0 auto;padding:16px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:16px;margin-bottom:14px}
+textarea,input[type=text],input[type=date]{font:inherit;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:9px}
+textarea{width:100%;min-height:90px;resize:vertical}
+input[type=text]{width:100%}
+.row{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-top:10px}
+.btn{background:var(--accent);color:var(--accent-ink);border:0;border-radius:8px;padding:9px 16px;font:inherit;font-weight:600;cursor:pointer}
+.btn[disabled]{opacity:.55;cursor:wait}.btn.ghost{background:none;color:var(--accent);border:1px solid var(--line)}
+.muted{color:var(--muted)}.small{font-size:13px}.err{color:var(--lo)}
+.banner{border-radius:10px;padding:10px 14px;font-weight:600;margin-bottom:12px}.banner span{display:block;font-weight:400;font-size:13px}
+.b-high{background:var(--hi-bg);color:var(--hi)}.b-medium{background:var(--md-bg);color:var(--md)}.b-low{background:var(--lo-bg);color:var(--lo)}.b-none{background:var(--nf-bg);color:var(--nf)}
+.answer p{margin:.5em 0}.answer em.q{font-style:normal;background:var(--quote);border-left:3px solid var(--accent);padding:1px 6px}
+.cite{font-family:var(--mono);font-size:12px;color:var(--accent);cursor:pointer;text-decoration:underline dotted}
+.src{border:1px solid var(--line);border-radius:10px;padding:10px 12px;margin:8px 0}.src.flash{outline:2px solid var(--accent)}
+.src h4{margin:0 0 4px;font-size:14px}.tag{display:inline-block;font-size:11px;border-radius:6px;padding:1px 7px;margin:2px 6px 2px 0;background:var(--quote);color:var(--muted)}
+.tag.warn{background:var(--md-bg);color:var(--md)}
+pre{white-space:pre-wrap;font:13px/1.5 var(--mono);background:var(--bg);padding:8px;border-radius:8px;max-height:280px;overflow:auto;margin:6px 0 0}
+details{margin-top:6px}summary{cursor:pointer;font-weight:600}
+table{border-collapse:collapse;width:100%;font-size:14px}th,td{border-bottom:1px solid var(--line);padding:6px 8px;text-align:left;vertical-align:top}
+th{font-size:12px;color:var(--muted);font-weight:600}
+fieldset{border:0;padding:0;margin:10px 0}legend{font-weight:600;font-size:13px;margin-bottom:4px}
+.opts{display:flex;gap:6px;flex-wrap:wrap}.opts label{border:1px solid var(--line);border-radius:8px;padding:5px 10px;cursor:pointer;font-size:14px}
+.spin{display:inline-block;width:15px;height:15px;border:2px solid var(--line);border-top-color:var(--accent);border-radius:50%;animation:s 1s linear infinite;vertical-align:-2px}
+@keyframes s{to{transform:rotate(360deg)}}
+[hidden]{display:none!important}
+@media (max-width:640px){nav{margin-left:0;width:100%}}
+</style>
+</head>
+<body>
+<header><div class="bar">
+  <div class="brand">GST Research<small>tester</small></div>
+  <nav role="tablist">
+    <button role="tab" data-tab="ask" aria-selected="true">Ask</button>
+    <button role="tab" data-tab="rate" aria-selected="false">Rate lookup</button>
+    <button role="tab" data-tab="notif" aria-selected="false">Notification history</button>
+    <button role="tab" data-tab="review" aria-selected="false">Check test questions</button>
+  </nav>
+  <div class="who" id="who"></div>
+</div></header>
+<main>
+  <p class="small muted">Internal test build. Answers come only from CBIC GST documents and are not legal advice — open the quoted source before relying on anything.</p>
+
+  <section id="tab-login" hidden class="card">
+    <h3 style="margin-top:0">Tester key</h3>
+    <input type="text" id="tokenIn" autocomplete="off" placeholder="key from your invitation link">
+    <div class="row"><button class="btn" id="tokenBtn">Continue</button><span class="err" id="tokenErr"></span></div>
+  </section>
+
+  <section id="tab-ask">
+    <div class="card">
+      <label class="small muted" for="q">Question — short, or a full business scenario (English or Hindi)</label>
+      <textarea id="q" placeholder="e.g. Can a registered person take ITC on a motor car used for business?"></textarea>
+      <div class="row">
+        <label class="small">As on <input type="date" id="asof"></label>
+        <span class="small muted">blank = today, or the date your question mentions</span>
+      </div>
+      <div class="row"><button class="btn" id="askBtn">Ask</button><span id="askState" class="small"></span></div>
+    </div>
+    <div id="result"></div>
+  </section>
+
+  <section id="tab-rate" hidden>
+    <div class="card">
+      <label class="small muted" for="rq">Goods description or HSN code</label>
+      <div class="row" style="margin-top:4px"><input type="text" id="rq" style="flex:1;min-width:200px" placeholder="e.g. roasted coffee, or 0901">
+        <label class="small">As on <input type="date" id="rdate"></label><button class="btn" id="rBtn">Look up</button></div>
+      <p class="small muted">Exact rows from the base rate notification in force on that date (1/2017-CT(R) until 21 Sep 2025, 9/2025-CT(R) from 22 Sep 2025), with every CBIC-listed amendment that touches the row.</p>
+      <div id="rOut"></div>
+    </div>
+  </section>
+
+  <section id="tab-notif" hidden>
+    <div class="card">
+      <label class="small muted" for="nq">Notification or circular number</label>
+      <div class="row" style="margin-top:4px"><input type="text" id="nq" style="flex:1;min-width:200px" placeholder="e.g. 1/2017-Central Tax (Rate), or Circular 164/20/2021-GST"><button class="btn" id="nBtn">Show history</button></div>
+      <p class="small muted">From CBIC's own amendment records.</p>
+      <div id="nOut"></div>
+    </div>
+  </section>
+
+  <section id="tab-review" hidden>
+    <div class="card">
+      <p class="small">These are the test questions we score the system against. Please check each one: is the reference answer right, and as on what date? Your corrections become the trusted test set.</p>
+      <div id="rvProgress" class="small muted"></div>
+      <div id="rvItem"></div>
+    </div>
+  </section>
+</main>
+<script>
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const store = {get(k, d){try{return JSON.parse(localStorage.getItem(k)) ?? d}catch{return d}}, set(k, v){try{localStorage.setItem(k, JSON.stringify(v))}catch{}}};
+const params = new URLSearchParams(location.search);
+let token = params.get('t') || store.get('gstToken', '');
+if (params.get('t')) { store.set('gstToken', token); history.replaceState(null, '', location.pathname); }
+let last = null, rvItem = null;
+
+async function api(path, opts = {}) {
+  const r = await fetch(path, {...opts, headers: {'Content-Type': 'application/json', 'X-Tester-Token': token, ...(opts.headers || {})}});
+  if (r.status === 401) { showTab('login'); $('#tokenErr').textContent = 'That key was not recognised.'; throw new Error('unauthorised'); }
+  const body = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(typeof body.detail === 'string' ? body.detail : `Error ${r.status}`);
+  return body;
+}
+function showTab(n){for(const b of document.querySelectorAll('nav button'))b.setAttribute('aria-selected',b.dataset.tab===n);for(const t of['ask','rate','notif','review','login'])$('#tab-'+t).hidden=t!==n;if(n==='review')loadReview()}
+document.querySelectorAll('nav button').forEach(b => b.onclick = () => showTab(b.dataset.tab));
+$('#tokenBtn').onclick = () => { token = $('#tokenIn').value.trim(); store.set('gstToken', token); boot(); };
+
+function md(s){let h=esc(s);h=h.replace(/\*&quot;([\s\S]+?)&quot;\*/g,'<em class="q">&ldquo;$1&rdquo;</em>').replace(/\*\*(.+?)\*\*/g,'<b>$1</b>')
+  .replace(/\[S(\d+)\]/g,'<span class="cite" data-s="$1">[S$1]</span>').replace(/⚠\[quote not found in source\]/g,'<b class="err">⚠ quote not found in source</b>');
+  return h.split(/\n{2,}/).map(p=>`<p>${p.replace(/\n/g,'<br>')}</p>`).join('')}
+const BANNER={high:['b-high','Every quote checked word-for-word against the source'],medium:['b-medium','Partly supported — check the sources'],
+  low:['b-low','Not supported by verified quotes — do not rely on this'],not_found:['b-none','Not found in the CBIC GST documents searched'],out_of_scope:['b-none','Outside GST']};
+function rateTable(rows){if(!rows.length)return'<p class="small">No matching rows.</p>';return`<table><tr><th>Notification</th><th>Sch / S.No.</th><th>HSN</th><th>Description</th><th>CGST</th><th>IGST</th></tr>${rows.map(r=>`<tr><td>${esc(r.base)}</td><td>${esc(r.schedule)} / ${esc(r.sno)}</td><td>${esc(r.hsn)}</td><td>${esc(r.description)}${r.amendments.length?`<div>${r.amendments.map(a=>`<span class="tag warn" title="${esc(a.excerpt)}">amended by ${esc(a.by_number)} (${esc(a.by_date)})</span>`).join('')}</div>`:''}</td><td>${esc(r.cgst_rate)}%</td><td>${esc(r.igst_rate)}%</td></tr>`).join('')}</table>`}
+function srcHtml(s,i){const am=(s.amended_by||[]).map(h=>`<span class="tag warn">amended by ${esc(h.by_number)} (${esc(h.by_date)})</span>`).join('');
+  const fn=(s.amendments||[]).map(a=>`<span class="tag warn" title="${esc(a.text)}">${esc(a.action||'amended')}${a.wef?' w.e.f. '+esc(a.wef):''}</span>`).join('');
+  return`<div class="src" id="src-${i}"><h4>[S${i}] ${esc(s.citation)}</h4><div class="small muted">${esc(s.header)}</div><div>${am}${fn}${(s.found_by||[]).map(f=>`<span class="tag">${esc(f)}</span>`).join('')}</div><details><summary class="small">Source text</summary><pre>${esc(s.text)}</pre></details></div>`}
+
+$('#askBtn').onclick = async () => {
+  const question=$('#q').value.trim(); if(question.length<3)return;
+  $('#askBtn').disabled=true;$('#result').innerHTML='';const t0=Date.now();
+  const tick=setInterval(()=>$('#askState').innerHTML=`<span class="spin"></span> working… ${Math.round((Date.now()-t0)/1000)}s`,500);
+  try{last=await api('/api/ask',{method:'POST',body:JSON.stringify({question,as_of:$('#asof').value||null})});render(last)}
+  catch(e){$('#result').innerHTML=`<div class="card err">${esc(e.message)}</div>`}
+  finally{clearInterval(tick);$('#askState').textContent='';$('#askBtn').disabled=false}
+};
+function render(r){const[c,t]=BANNER[r.status==='answered'?r.confidence:r.status]||BANNER.low;
+  $('#result').innerHTML=`<div class="card"><div class="banner ${c}">${t}<span>As on ${esc(r.as_of)} · ${(r.ms/1000).toFixed(0)}s</span></div>
+  ${(r.unknown_citations||[]).length?`<div class="banner b-low">The answer cites something not in our documents: ${esc(r.unknown_citations.join(', '))}</div>`:''}
+  <div class="answer">${md(r.answer)}</div>
+  ${r.rate_rows&&r.rate_rows.length?`<h3>Rate table</h3>${rateTable(r.rate_rows)}`:''}
+  ${r.sources.length?`<h3>Sources</h3>${r.sources.map((s,i)=>srcHtml(s,i+1)).join('')}`:''}
+  <details><summary class="small">How it searched</summary><p class="small"><b>Issues:</b> ${esc((r.issues||[]).join('; ')||'-')}</p><ul class="small">${[r.question,...(r.queries||[])].map(q=>`<li>${esc(q)}</li>`).join('')}</ul></details></div>
+  <div class="card"><h3 style="margin-top:0">Rate this answer</h3>${radio('ac','Answer correct?')}${radio('rc','Right references?')}
+  <label class="small"><b>Correct reference, if missing or wrong</b><input type="text" id="cref"></label>
+  <fieldset><legend>Would you rely on it? (1 never – 5 as is)</legend><div class="opts">${[1,2,3,4,5].map(n=>`<label><input type="radio" name="rely" value="${n}">${n}</label>`).join('')}</div></fieldset>
+  <label class="small"><b>Comment</b><textarea id="cmt" style="min-height:60px"></textarea></label>
+  <div class="row"><button class="btn" id="fbBtn">Send</button><span id="fbMsg" class="small"></span></div></div>`;
+  for(const el of document.querySelectorAll('.cite'))el.onclick=()=>{const s=$('#src-'+el.dataset.s);if(!s)return;s.querySelector('details').open=true;s.scrollIntoView({behavior:'smooth',block:'center'});s.classList.add('flash');setTimeout(()=>s.classList.remove('flash'),1400)};
+  $('#fbBtn').onclick=sendFb}
+function radio(n,l){return`<fieldset><legend>${l}</legend><div class="opts">${['yes','partly','no','unsure'].map(v=>`<label><input type="radio" name="${n}" value="${v}">${v}</label>`).join('')}</div></fieldset>`}
+const pick=n=>document.querySelector(`input[name=${n}]:checked`)?.value;
+async function sendFb(){const a=pick('ac'),r=pick('rc');if(!a||!r){$('#fbMsg').innerHTML='<span class="err">Answer the first two.</span>';return}
+  try{await api('/api/feedback',{method:'POST',body:JSON.stringify({ask_id:last.ask_id,answer_correct:a,refs_correct:r,correct_reference:$('#cref').value.trim()||null,would_rely:+pick('rely')||null,comment:$('#cmt').value.trim()||null})});$('#fbMsg').textContent='Saved — thank you.';$('#fbBtn').disabled=true}
+  catch(e){$('#fbMsg').innerHTML=`<span class="err">${esc(e.message)}</span>`}}
+
+$('#rBtn').onclick=async()=>{const q=$('#rq').value.trim();if(!q)return;$('#rOut').innerHTML='<p class="small muted">Looking up…</p>';
+  try{const d=await api(`/api/rate?q=${encodeURIComponent(q)}${$('#rdate').value?'&date='+$('#rdate').value:''}`);$('#rOut').innerHTML=rateTable(d.rows)}catch(e){$('#rOut').innerHTML=`<p class="err">${esc(e.message)}</p>`}};
+$('#rq').addEventListener('keydown',e=>{if(e.key==='Enter')$('#rBtn').click()});
+$('#nBtn').onclick=async()=>{const q=$('#nq').value.trim();if(!q)return;
+  try{const d=await api('/api/notification?q='+encodeURIComponent(q));$('#nOut').innerHTML=d.matches.length?d.matches.map(m=>`<div class="src"><h4>${esc(m.number)} <span class="muted small">${esc(m.date||'')}</span></h4><div class="small">${esc(m.title)}</div>
+    ${m.amended_by.length?`<ol class="small">${m.amended_by.map(h=>`<li><b>${esc(h.by_number)}</b> (${esc(h.by_date)}) — ${esc(h.by_title)}</li>`).join('')}</ol>`:'<p class="small muted">No amendments recorded by CBIC.</p>'}</div>`).join(''):'<p class="small">Not found in the GST notifications/circulars we hold.</p>'}
+  catch(e){$('#nOut').innerHTML=`<p class="err">${esc(e.message)}</p>`}};
+$('#nq').addEventListener('keydown',e=>{if(e.key==='Enter')$('#nBtn').click()});
+
+async function loadReview(){try{const d=await api('/api/review/next');rvItem=d.item;$('#rvProgress').textContent=`${d.total-d.remaining} of ${d.total} checked`;
+  if(!rvItem){$('#rvItem').innerHTML='<p>All test questions checked — thank you.</p>';return}const g=rvItem;
+  $('#rvItem').innerHTML=`<div class="src"><div class="small muted">${esc(g.source)} · ${esc(g.id)}</div><p><b>${esc(g.question)}</b></p>
+  ${g.reference_answer?`<p class="small"><b>Reference answer:</b> ${esc(g.reference_answer)}</p>`:''}
+  ${(g.conclusion_keywords||[]).length?`<p class="small"><b>Answer should mention:</b> ${esc(g.conclusion_keywords.join(', '))}</p>`:''}
+  ${g.expected_refs.length?`<p class="small"><b>Expected references:</b> ${esc(g.expected_refs.join('; '))}</p>`:''}
+  ${g.must_not_say.length?`<p class="small"><b>Must not say:</b> ${esc(g.must_not_say.join('; '))}</p>`:''}
+  <p class="small muted">${g.answerable?'Should be answered':'Should be refused'} · as on ${esc(g.as_of)}${g.as_of_is_estimate?' (estimated)':''}${g.review_note?' · '+esc(g.review_note):''}</p></div>
+  <fieldset><legend>Verdict</legend><div class="opts">${[['correct','Correct as is'],['corrected','Needs correction'],['outdated','Was right then, law has changed'],['not_gst','Not a GST question'],['skip','Skip']].map(([v,l])=>`<label><input type="radio" name="rv" value="${v}">${l}</label>`).join('')}</div></fieldset>
+  <div class="row"><label class="small">As on date the answer is right for <input type="date" id="rvAsof" value="${g.as_of_is_estimate?'':esc(g.as_of)}"></label></div>
+  <label class="small"><b>Correct answer (if different)</b><textarea id="rvAns" style="min-height:60px"></textarea></label>
+  <label class="small"><b>Correct references (sections / notifications / circulars)</b><input type="text" id="rvRefs"></label>
+  <label class="small"><b>Comment</b><input type="text" id="rvCmt"></label>
+  <div class="row"><button class="btn" id="rvBtn">Save and next</button><button class="btn ghost" id="rvTry">Ask the system this</button><span id="rvMsg" class="small"></span></div>`;
+  $('#rvBtn').onclick=saveReview;$('#rvTry').onclick=()=>{$('#q').value=g.question;$('#asof').value=g.as_of_is_estimate?'':g.as_of;showTab('ask')}}
+  catch(e){$('#rvItem').innerHTML=`<p class="err">${esc(e.message)}</p>`}}
+async function saveReview(){const v=pick('rv');if(!v){$('#rvMsg').innerHTML='<span class="err">Pick a verdict.</span>';return}
+  try{await api('/api/review',{method:'POST',body:JSON.stringify({gold_id:rvItem.id,verdict:v,as_of:$('#rvAsof').value||null,correct_answer:$('#rvAns').value.trim()||null,correct_refs:$('#rvRefs').value.trim()||null,comment:$('#rvCmt').value.trim()||null})});loadReview()}
+  catch(e){$('#rvMsg').innerHTML=`<span class="err">${esc(e.message)}</span>`}}
+
+async function boot(){if(!token){showTab('login');return}try{const me=await api('/api/me');$('#who').textContent=me.tester;showTab('ask')}catch(e){if(e.message!=='unauthorised'){showTab('login');$('#tokenErr').textContent=e.message}}}
+boot();
+</script>
+</body>
+</html>
