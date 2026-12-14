@@ -19,6 +19,17 @@
 | R7 | **Interpretations by institutions and experts** (e.g. ICAI, law firms, commentators) are consumed too. They can be quoted verbatim or used in a separate AI analysis that cross-references them against the law. | Not started. | Keep interpretations as a separate, clearly labelled source class, never presented as law. The analysis cross-references them with statute and case law. |
 | R8 | **Bibliography** for every research output: every source used to reach the interpretation, reply or angle of attack. | Answers list their sources. | A formal bibliography section (official documents, judgments, interpretations) generated from the citations actually used, in a consistent citation style. |
 
+| R9 | **Neutral, unbiased and independent.** Responses are objective and favour neither the government nor the taxpayer. | Answers come only from sources, with verified quotes. | Every analysis states the strongest case on each side with its authority. Retrieval looks for supporting *and* opposing material, the wording is not persuasive, and settled law is kept separate from contested points. Neutrality is checked by including pro-department and pro-taxpayer test questions in the test set. |
+| R10 | **Independent critique, even of the Supreme Court.** Where a decision has weak points, the site can show a different reading or argue how the case could have been decided differently. | Not started. | Always labelled as *analysis, not law*. It must still say plainly what the decision holds and that it is binding (Article 141), whether it has been followed, distinguished or overruled since, and what any contrary reading rests on, with citations. |
+| R11 | **A database of past and active cases, used to project how a case may go** and the likely back-and-forth between the department and the taxpayer, so the course of action can be chosen intelligently. | Not started. | For each case, structured fields read from the judgment: forum and stage (adjudication → Commissioner (Appeals) → GSTAT → High Court → Supreme Court), dates, provisions in issue, the department's and the taxpayer's arguments, findings, outcome, and later history (appealed, stayed, overruled). On top of that: find similar cases, outcome patterns by issue and forum, and an argument map of the usual moves and counter-moves at each stage. Projections are shown as evidence (similar cases and how they went, with counts), never as a promise, alongside the factors that cut the other way. |
+
+## Principles
+
+- **Law, analysis and opinion are never mixed.** Every statement is labelled as one of: official text; binding precedent; our analysis; a third-party interpretation; a plain-language rewrite. Each label has its own disclaimer.
+- **Every claim is traceable** to an exact passage in a stored document (R3, R4).
+- **Abstain rather than guess**, and say what is missing.
+- **Projections are evidence-based and humble.** Show the similar cases and their outcomes, and the uncertainty. It is not legal advice.
+
 ## Open decisions
 
 - **Durable document store (R3).** Where all documents live permanently.
