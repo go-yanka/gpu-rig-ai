@@ -29,6 +29,7 @@ DB = DATA / 'index.sqlite'
 VEC = DATA / 'dense.npy'
 VEC_IDS = DATA / 'dense_ids.json'
 DEFAULT_MODEL = 'Qwen/Qwen3-Embedding-0.6B'
+RERANK_POOL = int(os.environ.get('RERANK_POOL', '40'))
 STATUTE_SHARE = float(os.environ.get('STATUTE_SHARE', '0.4'))
 MAX_TOKENS = 512  # 95% of units are under ~400 tokens; caps attention cost on CPU
 # bfloat16 ran 4x faster than float32 on the CPUs this was built on; override with EMBED_DTYPE=float32
@@ -218,13 +219,19 @@ class Index:
         ranked = sorted(score, key=score.get, reverse=True)
         if statute_share:
             ranked = apply_statute_share(ranked, k, lambda r: self._kind(r) in STATUTE_KINDS, statute_share)
+        import rerank
+        pool = ranked[:max(k, RERANK_POOL)] if rerank.enabled() else ranked[:k]
         out = []
-        for rid in ranked[:k]:
+        for rid in pool:
             u = self.unit(rid)
             u['score'] = round(score[rid], 5)
             u['found_by'] = [name for name, lst in zip(('keyword', 'meaning'), lists) if rid in lst]
             out.append(u)
-        return out
+        if rerank.enabled():
+            out = rerank.rerank(q, out, len(out))
+            if statute_share:
+                out = apply_statute_share(out, k, lambda u: u['kind'] in STATUTE_KINDS, statute_share)
+        return out[:k]
 
 
 _STOP = set('the of and to a in for is on by with or as be at an this that from are under any which it its shall '

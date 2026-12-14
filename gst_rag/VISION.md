@@ -33,6 +33,6 @@
 ## Open decisions
 
 - **Durable document store (R3).** Where all documents live permanently.
-- **Claude API key.** Needed for answers, research mode and rewrites. It can only be given to the cloud environment as an environment variable, which anyone using that environment can read. Alternatively, run the answer service on your desktop with the key there.
+- **Answer model: decided 15 Dec 2026, local only, no paid API.** It runs on the owner's RTX 3090 (24 GB) through an OpenAI-compatible local server (Ollama / LM Studio / llama.cpp). Candidates: Qwen3-32B at 4-bit (~20 GB) for quality, or Qwen3-14B at 8-bit with a longer context. The 3090 also runs the bigger embedding model and reranker (Qwen3-Embedding-4B/8B, Qwen3-Reranker-4B). Current focus: retrieval quality.
 - **Drafting standard (R5).** Wait for Vinay's document.
 - **Case-law sources (R2).** Which courts and which sites, and whether they permit automated download.
