@@ -12,7 +12,7 @@ from __future__ import annotations
 import os
 
 MODEL = os.environ.get('RERANKER')
-DEVICE = os.environ.get('RERANK_DEVICE', 'cpu')
+DEVICE = os.environ.get('RERANK_DEVICE')  # default: cuda when available, else cpu
 INSTRUCT = ('Given a question about Indian GST law, judge whether this passage from an Act, Rule, '
             'notification or circular helps answer it')
 _PREFIX = ('<|im_start|>system\nJudge whether the Document meets the requirements based on the Query and the '
@@ -29,6 +29,8 @@ def _load():
     if not _state:
         import torch
         from transformers import AutoModelForCausalLM, AutoTokenizer
+        global DEVICE
+        DEVICE = DEVICE or ('cuda' if torch.cuda.is_available() else 'cpu')
         dtype = torch.bfloat16 if DEVICE == 'cpu' else torch.float16
         try:
             tok = AutoTokenizer.from_pretrained(MODEL, padding_side='left', local_files_only=True)

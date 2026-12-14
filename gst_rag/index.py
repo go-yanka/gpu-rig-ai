@@ -82,7 +82,9 @@ def load_model(name: str):
     """Load from the local cache first (Hugging Face rate-limits anonymous hub checks)."""
     import torch
     from sentence_transformers import SentenceTransformer
-    kw = dict(device='cpu', model_kwargs={'dtype': getattr(torch, EMBED_DTYPE)})
+    device = os.environ.get('EMBED_DEVICE') or ('cuda' if torch.cuda.is_available() else 'cpu')
+    dtype = torch.float16 if device.startswith('cuda') else getattr(torch, EMBED_DTYPE)
+    kw = dict(device=device, model_kwargs={'dtype': dtype})
     try:
         m = SentenceTransformer(name, local_files_only=True, **kw)
     except Exception:

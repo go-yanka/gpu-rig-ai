@@ -45,6 +45,13 @@ def citation(doc: dict, sub: str | None = None) -> str:
     label = {'notification': 'Notification No.', 'circular': 'Circular No.', 'instruction': 'Instruction No.',
              'order': 'Order No.'}.get(k, '')
     d = f" dated {doc['date']}" if doc.get('date') else ''
+    if num.lower().startswith('corrigendum'):
+        title = (doc.get('title') or '').strip()
+        what = title if title.lower().startswith('corrigendum') else f"Corrigendum ({doc.get('series') or k})"
+        return f'{what}{d}'
+    if not num:
+        return f"{label.replace(' No.', '')}{d}".strip()
+    num = re.sub(rf'^{re.escape(label.split()[0])}\s*No\.?\s*', '', num, flags=re.I)  # "Instruction No. 01/2022" stored as the number
     return f'{label} {num}{d}'.strip()
 
 

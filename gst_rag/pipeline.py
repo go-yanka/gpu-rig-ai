@@ -32,6 +32,8 @@ LLM_URL = os.environ.get('LLM_URL', 'http://127.0.0.1:11434')
 LLM_MODEL = os.environ.get('LLM_MODEL', 'qwen3:8b')
 LLM_KEY = os.environ.get('LLM_KEY', 'local')
 K_PER_QUERY, K_ANSWER = 30, 10
+# 'llm' = full answers; 'search' = no answer model: passages, rate rows and amendment history only
+ANSWER_MODE = os.environ.get('ANSWER_MODE', 'llm')
 
 SPOT_SYSTEM = """You are a research librarian for Indian GST law (CGST/IGST/UTGST Acts and Rules,
 GST rate and exemption notifications, CBIC circulars, instructions and orders).
@@ -185,9 +187,34 @@ def verify(answer: str, units: list[dict]) -> dict:
     return {'answer': answer, 'verified': ok, 'unverified': bad, 'unknown_citations': unknown}
 
 
+_RATE_Q = re.compile(r'\b(rate|rates|hsn|tariff|taxable at|attracts?|percent|%)\b', re.I)
+_RATE_STOP = set('what is the rate rates of gst on for applicable tax goods hsn code under which and to a an '
+                 'does do how much attract attracts are at with in by from as per supply supplies'.split())
+_DATE_Q = re.compile(r'\b(\d{1,2})[./-](\d{1,2})[./-](20\d{2})\b|\b(20\d{2})-(\d{2})-(\d{2})\b')
+
+
+def spot_without_llm(question: str) -> dict:
+    """Search-only mode: no issue spotting; read an explicit date and a rate item if present."""
+    as_of = None
+    m = _DATE_Q.search(question)
+    if m:
+        try:
+            as_of = (dt.date(int(m.group(3)), int(m.group(2)), int(m.group(1))) if m.group(1)
+                     else dt.date(int(m.group(4)), int(m.group(5)), int(m.group(6)))).isoformat()
+        except ValueError:
+            as_of = None
+    items = []
+    if _RATE_Q.search(question):
+        rest = _DATE_Q.sub(' ', question)  # a year in a date is not an HSN code
+        hsn = re.findall(r'\b\d{4,8}\b', rest)
+        words = [w for w in re.findall(r'[A-Za-z]{3,}', rest) if w.lower() not in _RATE_STOP]
+        items = hsn[:1] or ([' '.join(words)] if words else [])
+    return {'issues': [], 'queries': [], 'as_of': as_of, 'rate_items': items, 'in_scope': True}
+
+
 def answer(question: str, as_of: str | None = None) -> dict:
     today = dt.date.today().isoformat()
-    sp = spot(question)
+    sp = spot_without_llm(question) if ANSWER_MODE == 'search' else spot(question)
     as_of = as_of or sp.get('as_of') or today
     result = {'question': question, 'as_of': as_of, 'issues': sp['issues'], 'queries': sp['queries'],
               'rate_rows': [], 'sources': [], 'status': None}
@@ -209,6 +236,10 @@ def answer(question: str, as_of: str | None = None) -> dict:
             + (f", entry inserted/substituted by {r['created_by']}" if r['created_by'] != r['base'] else '')
             + (f"; text of {', '.join(a['by_number'] for a in r['amendments'])} also mentions this entry" if r['amendments'] else '')
             for r in result['rate_rows']) + '\n\n'
+    if ANSWER_MODE == 'search':
+        return {**result, 'status': 'search_only', 'confidence': 'none',
+                'answer': 'Search-only mode: no AI-written answer yet. The most relevant CBIC passages are below'
+                          + (', with the matching rate-table entries' if result['rate_rows'] else '') + '.'}
     user = f'AS-OF DATE: {as_of}\nQUESTION: {question}\n\n{rate_block}SOURCES:\n\n{_sources_block(units)}'
     raw = llm(ANSWER_SYSTEM, user)
     if raw.strip().upper().startswith('NOT_FOUND'):

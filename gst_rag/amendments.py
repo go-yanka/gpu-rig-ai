@@ -3,7 +3,7 @@
 
 CBIC's history records (data/history.jsonl) are authoritative but lag: in Dec 2026 they list
 no amendments to 9/2025-Central Tax (Rate) even though later notifications amend it. The
-regex extractor (rag/cbic_rag/amendment_graph.py, tested on CBIC wording) reads "amends /
+regex extractor (amendment_graph.py, tested on CBIC wording) reads "amends /
 rescinds / in supersession of / last amended by" sentences from the notifications themselves.
 Both go into data/amendments.sqlite with their source, so answers can say which is which.
 
@@ -18,7 +18,6 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 DATA = HERE / 'data'
-sys.path.insert(0, str(HERE.parent / 'rag' / 'cbic_rag'))
 import amendment_graph as ag  # noqa: E402
 
 DB = DATA / 'amendments.sqlite'

@@ -101,6 +101,9 @@ class Review(BaseModel):
 def health():
     ok = {'index': (DATA / 'index.sqlite').exists(), 'dense': (DATA / 'dense.npy').exists(),
           'rates': (DATA / 'rates.sqlite').exists(), 'history': (DATA / 'history.jsonl').exists()}
+    ok['mode'] = pipeline.ANSWER_MODE
+    if pipeline.ANSWER_MODE == 'search':
+        return ok
     try:
         import httpx
         ok['llm'] = httpx.get(f'{pipeline.LLM_URL.rstrip("/")}/v1/models', timeout=5).status_code == 200
