@@ -8,7 +8,7 @@ Sources, none of them generated from our own passages (that leak inflated the ol
   * GST + refusal items from eval/gold_set.yaml: expert-style, with expected sections,
     conclusion keywords and things the answer must not say. as_of = 2026-04-21.
 
-Every item stays `needs_review: true` until a person (Vinay) confirms it in the tester UI.
+Every item stays `needs_review: true` until a person (Vinamr) confirms it in the tester UI.
 
     python gst_rag/eval/build_gold.py
 """

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""GST RAG tester service (for Vinay).
+"""GST RAG tester service (for Vinamr).
 
     GST_TOKENS=tokens.json GST_ADMIN_TOKEN=... LLM_URL=... LLM_MODEL=... \
         python -m uvicorn server:app --app-dir gst_rag --port 9700
