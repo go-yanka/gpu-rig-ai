@@ -65,6 +65,23 @@ The FAQs date from 2017–19, so each carries an as-of date, and all items stay 
 
 `run_retrieval.py` scores retrieval deterministically: is an expected provision in the top k? Answer quality needs the LLM and Vinay's ratings.
 
+## Results so far (retrieval, 77 curated questions with expected provisions)
+
+| Setup | Correct provision in top 10 | Top 50 |
+|---|---|---|
+| Keyword only | 55% | – |
+| Keyword + meaning (Qwen3-Embedding-0.6B) | 66% | – |
+| + 40% statute share | 79% | 94% |
+| + Qwen3-Reranker-0.6B over the top 30 | **87%** | – |
+
+All on CPU. The RTX 3090 can run the 4B/8B embedding and 4B reranker models, which rank higher on legal benchmarks; measure them the same way:
+
+```bash
+RERANKER=Qwen/Qwen3-Reranker-4B RERANK_DEVICE=cuda python gst_rag/eval/run_retrieval.py --k 10 --source curated_gold_set_2026_04
+```
+
+Answer quality is not measured yet: that needs the local answer model on the 3090 and Vinay's ratings.
+
 ## Run it
 
 ```bash
