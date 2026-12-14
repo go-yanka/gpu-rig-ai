@@ -87,3 +87,6 @@ dashboard/QA_REPORT.md
 # Pilot runtime data (tester questions/feedback)
 pilot/backend/pilot_log.sqlite*
 pilot_data/
+
+# GST RAG raw/derived data (re-creatable from CBIC)
+gst_rag/data/

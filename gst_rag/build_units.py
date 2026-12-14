@@ -1,0 +1,176 @@
+#!/usr/bin/env python3
+"""Turn parsed documents into retrieval units (data/units.jsonl).
+
+Structure-aware, not fixed-size windows:
+  * Act / Rule section -> the whole section if short, else one unit per top-level
+    sub-section "(1)", "(2)" ... with its clauses, provisos and explanations kept together.
+    Amendment footnotes referenced inside a unit travel with it (w.e.f. date, instrument).
+  * Notification / circular / instruction / order -> paragraph groups of ~1,500 chars,
+    never splitting a numbered paragraph unless it is longer than the hard cap.
+Every unit carries a deterministic citation header (no LLM-written context, so it cannot
+hallucinate) that is indexed with the text.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+from pathlib import Path
+
+DATA = Path(__file__).resolve().parent / 'data'
+TARGET, CAP = 1500, 3000
+
+_SHORT_ACT = {
+    'Central Goods and Services Tax Act, 2017': 'CGST Act, 2017',
+    'Integrated Goods And Services Tax Act, 2017': 'IGST Act, 2017',
+    'Union Territory Goods And Services Tax Act, 2017': 'UTGST Act, 2017',
+    'Goods And Services Tax (Compensation To States) Act, 2017': 'GST (Compensation to States) Act, 2017',
+    'Central Goods and Services Tax Rules, 2017': 'CGST Rules, 2017',
+    'Integrated Goods and Services Tax Rules, 2017': 'IGST Rules, 2017',
+}
+_TOP_SUBSEC = re.compile(r'^(?:\d+\s*\[\s*)?\((\d+[A-Z]?)\)\s')
+_FOOT_MARK = re.compile(r'(?<![\w(])(\d{1,3})\s*\[')
+
+
+def uid(*parts) -> str:
+    return hashlib.sha1('|'.join(map(str, parts)).encode()).hexdigest()[:16]
+
+
+def citation(doc: dict, sub: str | None = None) -> str:
+    k, num = doc['kind'], (doc.get('number') or '').strip()
+    if k in ('act_section', 'rule_section'):
+        src = _SHORT_ACT.get(doc.get('series') or '', doc.get('series') or '')
+        c = f'{src}, {num}' if num else src
+        return c + (f'({sub})' if sub else '')
+    label = {'notification': 'Notification No.', 'circular': 'Circular No.', 'instruction': 'Instruction No.',
+             'order': 'Order No.'}.get(k, '')
+    d = f" dated {doc['date']}" if doc.get('date') else ''
+    return f'{label} {num}{d}'.strip()
+
+
+def header(doc: dict, sub: str | None = None) -> str:
+    bits = [citation(doc, sub)]
+    if doc.get('title'):
+        bits.append(doc['title'])
+    if doc['kind'] == 'notification' and doc.get('series'):
+        bits.append(f"Series: {doc['series']}")
+    return ' — '.join(bits)
+
+
+def _group(paras: list[str]) -> list[list[str]]:
+    groups, cur, size = [], [], 0
+    for p in paras:
+        if cur and size + len(p) > TARGET:
+            groups.append(cur)
+            cur, size = [], 0
+        cur.append(p)
+        size += len(p)
+    if cur:
+        groups.append(cur)
+    out = []
+    for g in groups:
+        text = '\n'.join(g)
+        while len(text) > CAP:
+            cut = text.rfind('. ', 0, CAP)
+            cut = cut + 1 if cut > CAP // 2 else CAP
+            out.append([text[:cut]])
+            text = text[cut:].lstrip()
+        out.append([text])
+    return out
+
+
+def _paragraphs_from_pages(pages: list[str]) -> list[tuple[int, str]]:
+    """Rejoin PDF lines into paragraphs; keep the page of each paragraph's start."""
+    out: list[tuple[int, str]] = []
+    for pno, t in enumerate(pages, 1):
+        buf = []
+        for line in t.splitlines():
+            s = line.strip()
+            if not s:
+                if buf:
+                    out.append((pno, ' '.join(buf)))
+                    buf = []
+                continue
+            starts_new = bool(re.match(r'^(\(?\d+[.)]|\([a-z]{1,4}\)|\([ivx]+\)|Provided|Explanation|Note)', s))
+            if starts_new and buf:
+                out.append((pno, ' '.join(buf)))
+                buf = []
+            buf.append(s)
+        if buf:
+            out.append((pno, ' '.join(buf)))
+    return [(p, re.sub(r'\s+', ' ', t).strip()) for p, t in out if len(t.strip()) > 1]
+
+
+def section_units(parsed: dict) -> list[dict]:
+    doc, paras, notes = parsed['doc'], parsed['paragraphs'], parsed['footnotes']
+    by_mark = {n['mark']: n for n in notes if n['mark']}
+    title_para = paras[0] if paras else ''
+    body = paras[1:] if len(paras) > 1 else paras
+    if sum(map(len, body)) <= CAP:
+        blocks = [(None, body)]
+    else:
+        blocks, cur, label = [], [], None
+        for p in body:
+            m = _TOP_SUBSEC.match(p)
+            if m and cur:
+                blocks.append((label, cur))
+                cur = []
+            if m:
+                label = m.group(1)
+            cur.append(p)
+        if cur:
+            blocks.append((label, cur))
+    units = []
+    for label, ps in blocks:
+        for g in _group(ps):
+            text = '\n'.join(g)
+            marks = sorted(set(_FOOT_MARK.findall(text)) | ({'*'} if '*' in title_para else set()), key=str)
+            amend = [by_mark[m] for m in marks if m in by_mark]
+            wefs = [a['wef'] for a in amend if a.get('wef')]
+            units.append({'sub': label, 'text': text, 'amendments': amend,
+                          'last_amended': max(wefs) if wefs else None})
+    return units
+
+
+def doc_units(parsed: dict) -> list[dict]:
+    paras = _paragraphs_from_pages(parsed['pages'])
+    units, cur, size, start = [], [], 0, None
+    for pno, p in paras:
+        if cur and size + len(p) > TARGET:
+            units.append({'page': start, 'text': '\n'.join(cur)})
+            cur, size = [], 0
+        if not cur:
+            start = pno
+        cur.append(p)
+        size += len(p)
+    if cur:
+        units.append({'page': start, 'text': '\n'.join(cur)})
+    out = []
+    for u in units:
+        for g in _group([u['text']]):
+            out.append({'page': u['page'], 'text': g[0]})
+    return out
+
+
+def main() -> None:
+    n_docs = n_units = 0
+    with (DATA / 'units.jsonl').open('w', encoding='utf-8') as f:
+        for fp in sorted((DATA / 'parsed').glob('*.json')):
+            parsed = json.loads(fp.read_text(encoding='utf-8'))
+            doc = parsed['doc']
+            n_docs += 1
+            raw = section_units(parsed) if parsed['format'] == 'html' else doc_units(parsed)
+            for i, u in enumerate(raw):
+                cite = citation(doc, u.get('sub'))
+                rec = {'unit_id': uid(doc['doc_id'], i), 'doc_id': doc['doc_id'], 'kind': doc['kind'],
+                       'series': doc.get('series'), 'number': doc.get('number'), 'doc_date': doc.get('date'),
+                       'title': doc.get('title'), 'citation': cite, 'header': header(doc, u.get('sub')),
+                       'text': u['text'], 'page': u.get('page'), 'seq': i, 'path_en': doc.get('path_en'),
+                       'amendments': u.get('amendments') or [], 'last_amended': u.get('last_amended')}
+                f.write(json.dumps(rec, ensure_ascii=False) + '\n')
+                n_units += 1
+    print(f'{n_docs} documents -> {n_units} units -> {DATA / "units.jsonl"}')
+
+
+if __name__ == '__main__':
+    main()

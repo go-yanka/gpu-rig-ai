@@ -1,0 +1,209 @@
+#!/usr/bin/env python3
+"""Hybrid index over data/units.jsonl.
+
+  * Keyword: SQLite FTS5 BM25 over header + text + normalised legal keys, so "s.16(2)(aa)",
+    "section 16 (2)(aa)" and "16(2)(aa)" all match, and "9/2025-CT(R)", "09/2025- Central Tax
+    (Rate)" and "Notification 9 of 2025" match the same notification.
+  * Meaning: Qwen3-Embedding (0.6B on CPU by default) over header + text, cached per unit hash
+    so a rebuild only embeds new or changed units.
+  * Fusion: reciprocal-rank fusion of both lists.
+
+    python gst_rag/index.py build [--no-dense] [--model Qwen/Qwen3-Embedding-0.6B]
+    python gst_rag/index.py search "can ITC be claimed on a car used for business"
+"""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import re
+import sqlite3
+import time
+from pathlib import Path
+
+import numpy as np
+
+DATA = Path(__file__).resolve().parent / 'data'
+DB = DATA / 'index.sqlite'
+VEC = DATA / 'dense.npy'
+VEC_IDS = DATA / 'dense_ids.json'
+DEFAULT_MODEL = 'Qwen/Qwen3-Embedding-0.6B'
+QUERY_PROMPT = ('Instruct: Given a question about Indian GST law, retrieve the statutory provision, '
+                'notification or circular that answers it\nQuery: ')
+
+_SERIES = [(r'central\s*tax\s*\(\s*rate\s*\)|ct\s*\(\s*r\s*\)|ctr', 'ctr'), (r'central\s*tax|c\.?\s*t\.?', 'ct'),
+           (r'integrated\s*tax\s*\(\s*rate\s*\)|it\s*\(\s*r\s*\)|itr', 'itr'), (r'integrated\s*tax', 'it'),
+           (r'union\s*territory\s*tax\s*\(\s*rate\s*\)|utt\s*\(\s*r\s*\)', 'uttr'), (r'union\s*territory\s*tax', 'utt'),
+           (r'compensation\s*cess\s*\(\s*rate\s*\)', 'ccr'), (r'compensation\s*cess', 'cc'), (r'gst', 'gst')]
+_NOTIF = re.compile(r'(?<![\d/])(\d{1,3})\s*/\s*(20\d{2}|\d{2})\s*[-–—]?\s*(' + '|'.join(p for p, _ in _SERIES) + r')', re.I)
+_NOTIF_OF = re.compile(r'notification\s*(?:no\.?)?\s*(\d{1,3})\s*(?:of|/)\s*(20\d{2})', re.I)
+_CIRC = re.compile(r'(\d{1,3})\s*/\s*(\d{1,3})\s*/\s*(20\d{2})\s*[-–—]?\s*gst', re.I)
+_SEC = re.compile(r'(?:section|sec\.?|s\.|rule|r\.)\s*(\d{1,3}[A-Z]{0,2})((?:\s*\(\s*[0-9a-z]{1,4}\s*\))*)', re.I)
+
+
+def legal_keys(text: str, query: bool = False) -> str:
+    """Normalised citation tokens. Documents get both the series-specific and the bare
+    notification key; a query naming a series gets only the specific one, so
+    "9/2025-Central Tax (Rate)" does not also match 9/2025-Central Tax."""
+    keys = []
+    for m in _NOTIF.finditer(text):
+        if _CIRC.match(text, m.start()):
+            continue
+        yr = m.group(2) if len(m.group(2)) == 4 else '20' + m.group(2)
+        ser = next(code for pat, code in _SERIES if re.fullmatch(pat, m.group(3).strip(), re.I))
+        keys.append(f'n{int(m.group(1))}x{yr}x{ser}')
+        if not query:
+            keys.append(f'n{int(m.group(1))}x{yr}')
+    for m in _NOTIF_OF.finditer(text):
+        bare = f'n{int(m.group(1))}x{m.group(2)}'
+        if not (query and any(k.startswith(bare + 'x') for k in keys)):
+            keys.append(bare)
+    for m in _CIRC.finditer(text):
+        keys.append(f'c{int(m.group(1))}x{int(m.group(2))}x{m.group(3)}')
+    for m in _SEC.finditer(text):
+        base = m.group(1).lower()
+        parts = re.findall(r'\(\s*([0-9a-z]{1,4})\s*\)', m.group(2) or '', re.I)
+        kind = 'r' if m.group(0).lower().startswith(('rule', 'r.')) else 's'
+        keys.append(f'{kind}{base}')
+        acc = f'{kind}{base}'
+        for p in parts:
+            acc += 'x' + p.lower()
+            keys.append(acc)
+    return ' '.join(dict.fromkeys(keys))
+
+
+def _units() -> list[dict]:
+    return [json.loads(l) for l in (DATA / 'units.jsonl').open(encoding='utf-8')]
+
+
+def _embed_text(u: dict) -> str:
+    return (u['header'] + '\n' + u['text'])[:4000]
+
+
+def build(dense: bool, model_name: str, batch: int) -> None:
+    units = _units()
+    if DB.exists():
+        DB.unlink()
+    con = sqlite3.connect(DB)
+    con.execute('CREATE TABLE unit (rowid INTEGER PRIMARY KEY, unit_id TEXT UNIQUE, json TEXT)')
+    con.execute("CREATE VIRTUAL TABLE fts USING fts5(header, body, keys, tokenize='porter unicode61')")
+    for i, u in enumerate(units, 1):
+        con.execute('INSERT INTO unit VALUES (?,?,?)', (i, u['unit_id'], json.dumps(u, ensure_ascii=False)))
+        con.execute('INSERT INTO fts (rowid, header, body, keys) VALUES (?,?,?,?)',
+                    (i, u['header'], u['text'], legal_keys(u['header'] + ' ' + u['text'])))
+    con.commit()
+    con.close()
+    print(f'keyword index: {len(units)} units')
+    if dense:
+        build_dense(units, model_name, batch)
+
+
+def build_dense(units: list[dict], model_name: str, batch: int) -> None:
+    import torch
+    from sentence_transformers import SentenceTransformer
+    cache_f = DATA / f'dense_cache_{model_name.replace("/", "_")}.npz'
+    cache = {}
+    if cache_f.exists():
+        z = np.load(cache_f)
+        cache = dict(zip(z['keys'].tolist(), z['vecs']))
+    keys = [hashlib.sha1(_embed_text(u).encode()).hexdigest() for u in units]
+    todo = [i for i, k in enumerate(keys) if k not in cache]
+    print(f'dense: {len(units) - len(todo)} cached, {len(todo)} to embed with {model_name}', flush=True)
+    if todo:
+        torch.set_num_threads(max(1, torch.get_num_threads()))
+        m = SentenceTransformer(model_name, device='cpu', model_kwargs={'dtype': torch.float32})
+        t0 = time.time()
+        order = sorted(todo, key=lambda i: len(_embed_text(units[i])))
+        for s in range(0, len(order), batch):
+            ids = order[s:s + batch]
+            vecs = m.encode([_embed_text(units[i]) for i in ids], batch_size=batch, normalize_embeddings=True)
+            for i, v in zip(ids, vecs):
+                cache[keys[i]] = v.astype(np.float16)
+            done = s + len(ids)
+            if done % (batch * 25) < batch or done == len(order):
+                rate = done / (time.time() - t0)
+                print(f'  {done}/{len(order)}  {rate:.1f}/s  eta {(len(order) - done) / rate / 60:.0f} min', flush=True)
+                np.savez(cache_f, keys=np.array(list(cache)), vecs=np.stack(list(cache.values())))
+        np.savez(cache_f, keys=np.array(list(cache)), vecs=np.stack(list(cache.values())))
+    np.save(VEC, np.stack([cache[k] for k in keys]))
+    VEC_IDS.write_text(json.dumps({'model': model_name, 'unit_ids': [u['unit_id'] for u in units]}))
+    print(f'dense index: {len(units)} x {len(next(iter(cache.values())))}')
+
+
+class Index:
+    def __init__(self, model_name: str | None = None):
+        self.con = sqlite3.connect(f'file:{DB}?mode=ro', uri=True, check_same_thread=False)
+        self.vecs = self.model = None
+        if VEC.exists() and VEC_IDS.exists():
+            meta = json.loads(VEC_IDS.read_text())
+            self.vecs = np.load(VEC).astype(np.float32)
+            self.row_of = {u: i + 1 for i, u in enumerate(meta['unit_ids'])}
+            self.model_name = model_name or meta['model']
+
+    def _model(self):
+        if self.model is None:
+            import torch
+            from sentence_transformers import SentenceTransformer
+            self.model = SentenceTransformer(self.model_name, device='cpu', model_kwargs={'dtype': torch.float32})
+        return self.model
+
+    def unit(self, rowid: int) -> dict:
+        return json.loads(self.con.execute('SELECT json FROM unit WHERE rowid=?', (rowid,)).fetchone()[0])
+
+    def keyword(self, q: str, n: int = 100) -> list[int]:
+        words = [w for w in re.findall(r'[A-Za-z0-9]+', q.lower()) if len(w) > 1 and w not in _STOP]
+        terms = [f'"{w}"' for w in dict.fromkeys(words)] + [f'keys:"{k}"' for k in legal_keys(q, query=True).split()]
+        if not terms:
+            return []
+        return [r[0] for r in self.con.execute(
+            'SELECT rowid FROM fts WHERE fts MATCH ? ORDER BY bm25(fts, 4.0, 1.0, 8.0) LIMIT ?',
+            (' OR '.join(terms), n))]
+
+    def dense(self, q: str, n: int = 100) -> list[int]:
+        if self.vecs is None:
+            return []
+        v = self._model().encode([QUERY_PROMPT + q], normalize_embeddings=True)[0]
+        sims = self.vecs @ v
+        top = np.argpartition(-sims, min(n, len(sims) - 1))[:n]
+        return [int(i) + 1 for i in top[np.argsort(-sims[top])]]
+
+    def search(self, q: str, k: int = 20, n: int = 100) -> list[dict]:
+        lists = [self.keyword(q, n), self.dense(q, n)]
+        score: dict[int, float] = {}
+        for lst in lists:
+            for rank, rid in enumerate(lst):
+                score[rid] = score.get(rid, 0.0) + 1.0 / (60 + rank + 1)
+        out = []
+        for rid in sorted(score, key=score.get, reverse=True)[:k]:
+            u = self.unit(rid)
+            u['score'] = round(score[rid], 5)
+            u['found_by'] = [name for name, lst in zip(('keyword', 'meaning'), lists) if rid in lst]
+            out.append(u)
+        return out
+
+
+_STOP = set('the of and to a in for is on by with or as be at an this that from are under any which it its shall '
+            'such said may has have was were not no if into our we my can what how does do i he she they their '
+            'there than then also all other been will would should could whether about me us you your'.split())
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser()
+    sub = ap.add_subparsers(dest='cmd', required=True)
+    b = sub.add_parser('build')
+    b.add_argument('--no-dense', action='store_true')
+    b.add_argument('--model', default=DEFAULT_MODEL)
+    b.add_argument('--batch', type=int, default=16)
+    s = sub.add_parser('search')
+    s.add_argument('q')
+    s.add_argument('-k', type=int, default=8)
+    a = ap.parse_args()
+    if a.cmd == 'build':
+        build(not a.no_dense, a.model, a.batch)
+    else:
+        for u in Index().search(a.q, a.k):
+            print(f"{u['score']:.4f} {','.join(u['found_by']):16} {u['citation']} | {u['text'][:110]!r}")
+
+
+if __name__ == '__main__':
+    main()
