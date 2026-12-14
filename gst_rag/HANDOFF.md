@@ -5,7 +5,7 @@ The cloud build is done (Dec 2026). This is the checklist for the new local proj
 ## 1. What you are getting
 
 - **`gst_rag_code_<date>.zip`**: everything in `gst_rag/`. The same code is on GitHub at `go-yanka/gpu-rig-ai`, branch `claude/update-cbic-status-j9HYF`.
-- **`gst_rag_data_<date>.zip`**: `gst_rag/data/`, about 575 MB:
+- **`gst_rag_data_<date>_part1of2.zip` and `_part2of2.zip`**: `gst_rag/data/`, about 575 MB unpacked, split in two because of the 400 MB download limit. Each part is a normal zip; unzip both into the same folder:
   - `raw/`: the 2,245 original CBIC files (PDFs and section HTML), at CBIC's own paths;
   - `inventory.jsonl`: one record per document, with source path, number, date, title and SHA-256;
   - `history.jsonl`: CBIC's amendment records;
@@ -14,9 +14,9 @@ The cloud build is done (Dec 2026). This is the checklist for the new local proj
   - `index.sqlite`, `dense.npy`: keyword and meaning indexes (Qwen3-Embedding-0.6B);
   - `rates.sqlite`: the point-in-time rate table;
   - `amendments.sqlite`: the merged amendment graph.
-- **`SHA256SUMS`**: check both zips after download.
+- **`SHA256SUMS`**: check all three zips after download (`sha256sum -c SHA256SUMS` on Linux, `Get-FileHash` in PowerShell).
 
-Unzip both into the same folder, so the result is `<folder>/gst_rag/...` with `gst_rag/data/` inside it.
+Unzip all three into the same folder, so the result is `<folder>/gst_rag/...` with `gst_rag/data/` inside it.
 
 ## 2. Set up the machine (Windows or Linux)
 
