@@ -202,14 +202,94 @@ def doc_units(parsed: dict) -> list[dict]:
     return out
 
 
+# ---- finer-grained "leaf" units, indexed alongside their parent passage (small-to-big retrieval) ----
+_ROMAN = {'i', 'ii', 'iii', 'iv', 'v', 'vi', 'vii', 'viii', 'ix', 'x', 'xi', 'xii'}
+_LEAF_SUBSEC = re.compile(r'^(?:\d+\s*\[\s*)?\(\s*(\d+[A-Z]?)\s*\)\s')  # "(1)" or "( 1 )"
+_CLAUSE = re.compile(r'^(?:\d{1,3}\s*)?\[?\s*\(([a-z]{1,3})\)\s')
+
+
+def _is_next_clause(tok: str, prev: str | None) -> bool:
+    """A lower-case clause label like (a), (aa), (fa), (b) that continues the clause sequence.
+    Roman numerals (i), (ii) are sub-clauses unless they follow (h) / (u) etc. in sequence."""
+    if prev is None:
+        return tok == 'a' or (tok not in _ROMAN and len(tok) == 1)
+    if tok.startswith(prev[0]) and len(tok) > 1 and tok not in _ROMAN:
+        return True                                   # (aa), (ab), (fa) after (a)/(f)
+    if len(tok) == 1 and ord(tok) == ord(prev[0]) + 1:
+        return True                                   # (b) after (a)/(ab), (i) after (h), (v) after (u)
+    return False
+
+
+def clause_leaves(text: str, prev: str | None = None, unit_sub: str | None = None) -> tuple[list[tuple[str, str]], str | None]:
+    """Split a statute passage into its lettered clauses, each with its sub-clauses, provisos and
+    explanations. `prev` is the last clause label of the previous passage of the same sub-section, so
+    a passage that starts mid-list ("(i) any tax paid ...") continues the sequence.
+    Returns ([(label, text)], last label). A single clause counts only when it starts the passage."""
+    lines = text.split('\n')
+    out, cur, label, subsec = [], [], None, None
+    for ln in lines:
+        ms = _LEAF_SUBSEC.match(ln.strip())
+        if ms:  # a new sub-section "(1)" restarts the clause list; clauses are cited as (1)(b)
+            if label and cur:
+                out.append((label, '\n'.join(cur)))
+            subsec, label, prev, cur = ms.group(1), None, None, []
+            continue
+        m = _CLAUSE.match(ln.strip())
+        if m and _is_next_clause(m.group(1), prev):
+            if label and cur:
+                out.append((label, '\n'.join(cur)))
+            label = f'{subsec})({m.group(1)}' if subsec and subsec != unit_sub else m.group(1)
+            prev, cur = m.group(1), [ln]
+        elif label:
+            cur.append(ln)
+    if label and cur:
+        out.append((label, '\n'.join(cur)))
+    starts_with_clause = bool(out) and text.lstrip().startswith(out[0][1].lstrip()[:40])
+    return (out if len(out) >= 2 or (out and starts_with_clause) else []), (prev if not out else out[-1][0].split('(')[-1])
+
+
+_QA = re.compile(r'(?m)^\s*(?:Q\.?\s*(\d{1,3})|Question\s*(\d{1,3}))\s*[:.)-]?\s+')
+
+
+def qa_leaves(pages: list[str]) -> list[dict]:
+    """Question-and-answer pairs in handbooks ("Q12. ... Ans. ..."), one unit each, with the page."""
+    text, starts, pos = '', [], 0
+    for pno, t in enumerate(pages, 1):
+        starts.append((len(text), pno))
+        text += t + '\n'
+    def page_of(off: int) -> int:
+        return max(p for o, p in starts if o <= off)
+    qs = list(_QA.finditer(text))
+    out = []
+    for i, m in enumerate(qs):
+        end = qs[i + 1].start() if i + 1 < len(qs) else min(len(text), m.end() + 3000)
+        block = re.sub(r'[ \t]+', ' ', text[m.start():end]).strip()
+        if not re.search(r'\bAns(?:wer)?\s*[.:]', block, re.I) or len(block) < 40:
+            continue
+        out.append({'q': m.group(1) or m.group(2), 'page': page_of(m.start()), 'text': block[:CAP]})
+    return out
+
+
+def _leaf_rec(parent: dict, label: str, text: str, citation_: str, i: int) -> dict:
+    rec = dict(parent)
+    rec.update({'unit_id': uid(parent['unit_id'], 'leaf', label, i), 'parent_unit_id': parent['unit_id'],
+                'level': 'leaf', 'citation': citation_, 'text': text,
+                'header': parent['header'].replace(parent['citation'], citation_, 1)})
+    if parent.get('amendments'):  # keep only the footnotes this clause actually carries
+        marks = set(_FOOT_MARK.findall(text))
+        rec['amendments'] = [a for a in parent['amendments'] if a.get('mark') in marks]
+    return rec
+
+
 def main() -> None:
-    n_docs = n_units = 0
+    n_docs = n_units = n_leaves = 0
     with (DATA / 'units.jsonl').open('w', encoding='utf-8') as f:
         for fp in sorted((DATA / 'parsed').glob('*.json')):
             parsed = json.loads(fp.read_text(encoding='utf-8'))
             doc = parsed['doc']
             n_docs += 1
             raw = section_units(parsed) if parsed['format'] == 'html' else doc_units(parsed)
+            last_clause, last_sub = None, object()
             for i, u in enumerate(raw):
                 cite = citation(doc, u.get('sub'))
                 rec = {'unit_id': uid(doc['doc_id'], i), 'doc_id': doc['doc_id'], 'kind': doc['kind'],
@@ -221,7 +301,26 @@ def main() -> None:
                        'url': doc.get('url')}
                 f.write(json.dumps(rec, ensure_ascii=False) + '\n')
                 n_units += 1
-    print(f'{n_docs} documents -> {n_units} units -> {DATA / "units.jsonl"}')
+                if doc['kind'] in ('act_section', 'rule_section'):
+                    if u.get('sub') != last_sub:
+                        last_clause, last_sub = None, u.get('sub')
+                    leaves, last_clause = clause_leaves(u['text'], last_clause, u.get('sub'))
+                    for j, (lab, txt) in enumerate(leaves):
+                        f.write(json.dumps(_leaf_rec(rec, lab, txt, f'{cite}({lab})', j), ensure_ascii=False) + '\n')
+                        n_leaves += 1
+            if doc['kind'] == 'commentary':
+                for j, qa in enumerate(qa_leaves(parsed['pages'])):
+                    rec = {'unit_id': uid(doc['doc_id'], 'qa', j), 'doc_id': doc['doc_id'], 'kind': doc['kind'],
+                           'series': doc.get('series'), 'number': None, 'doc_date': doc.get('date'),
+                           'title': doc.get('title'), 'citation': f"{doc.get('title')}, Q{qa['q']}",
+                           'header': header(doc).replace(citation(doc), f"{doc.get('title')}, Q{qa['q']}", 1),
+                           'text': qa['text'], 'page': qa['page'], 'seq': 100000 + j, 'path_en': doc.get('path_en'),
+                           'amendments': [], 'last_amended': None, 'source': doc.get('source'),
+                           'authority': AUTHORITY.get(doc['kind'], 'other'), 'url': doc.get('url'),
+                           'level': 'leaf', 'parent_unit_id': None}
+                    f.write(json.dumps(rec, ensure_ascii=False) + '\n')
+                    n_leaves += 1
+    print(f'{n_docs} documents -> {n_units} passages + {n_leaves} leaf units (clauses, Q&A) -> {DATA / "units.jsonl"}')
 
 
 if __name__ == '__main__':

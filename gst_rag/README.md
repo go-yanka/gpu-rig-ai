@@ -43,6 +43,20 @@ These are third-party publications (most are ICAI's). They are indexed for inter
 
 **Search tuning after adding them.** Keyword search used to fetch 100 candidates per retriever; the new material filled that pool before the law could get in (curated recall fell from 0.71 to 0.62). It now fetches 600 candidates, and down-weights non-law kinds unless the question is about them (Council, portal, tribunal, amendment Acts). Keyword-only top-10 recall: curated 0.753 (CBIC-only was 0.714), all questions with refs 0.536 (was 0.469), new-source questions 24/28.
 
+**Finer granularity (16 Dec 2026).** Besides the ~1,500-character passages, the index now holds 995 clause-level entries for the Acts and Rules (e.g. "CGST Act, Section 17(5)(d)", "Section 2(114)(e)"), each linked to its parent passage, and 663 question-and-answer entries from the ICAI handbooks ("Handbook on E-Way Bills, Q41"). Search matches on the small piece; a clause and its parent never both take a top-10 slot; the answer model receives the whole parent passage around a matched clause (small-to-big), and the citation stays at clause level.
+
+Measured on the CBIC documents with keyword + meaning search (questions whose provision is in the top k):
+
+| Setup | Curated @10 | All @10 | All @50 | Practitioner @10 | Practitioner @50 |
+|---|---|---|---|---|---|
+| Passages only | 63/77 | 115/194 | 150/194 | 60/140 | 91/140 |
+| + clauses, weight 1.0 | 65 | 114 | 145 | 62 | 91 |
+| + clauses, weight 0.6 (default) | 64 | 116 | 148 | 61 | 91 |
+
+The gain is within noise: chunk granularity is not where most misses come from. Of the curated misses with keyword search, 8 of 19 were retrieved but ranked 11–200 (a ranking problem the reranker addresses) and 11 were never retrieved because the question's words differ from the statute's (meaning search and LLM query rewriting address that). Clauses are kept for their exact citations. With keyword search alone they hurt (short clauses win on single words), so `W_LEAF` scales them down.
+
+**Practitioner test set (`eval/gold_company_v0.jsonl`, built by `eval/build_gold_company.py`).** 530 questions taken from the Q&A in the ICAI handbooks Vinamr ji shared; for 140 of them the expected references are the sections/rules ICAI's own answer cites. Extraction is automatic, so some references are off (a neighbouring section). These questions are much harder than the curated ones: 35% top-10 with keyword search, 43% with keyword + meaning search on the CBIC documents.
+
 The sheet lists 694 GSTN advisories: the portal's numbering reaches 694, but it currently serves 669, so about 25 appear to have been withdrawn. The GSTN portal rejects plain HTTP clients, so `sources_extra.py gstn` reads the same JSON its own page uses, from a headless browser (Playwright). Every passage carries `source` and `authority` (law / CBIC clarification / Council record / guidance / portal advisory). The UI shows it on each source, and the answer prompt tells the model that Council papers and portal advisories are not law.
 
 Acts and Rules come from the site's **section pages**, not the whole-Act PDFs. The PDFs are years stale (the CGST Act PDF is as of Sep 2022). The section pages are current and carry every amendment footnote with its "w.e.f." date.

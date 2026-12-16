@@ -10,13 +10,14 @@ The cloud build is done (16 Dec 2026). This is the checklist for the new local p
    ```bash
    python gst_rag/index.py build
    ```
-   It rebuilds the keyword index (a minute), reuses the 18,813 embeddings already in `data/dense_cache_*.npz` and embeds the remaining ~34,900 passages on the GPU (float16). Expect roughly 15–40 minutes. Until this has run, search uses keywords only.
+   It rebuilds the keyword index (a minute), reuses the embeddings already in `data/dense_cache_*.npz` (about 19,900, including the Act/Rule clauses) and embeds the remaining ~35,000 passages and Q&A entries on the GPU (float16). Expect roughly 15–40 minutes. Until this has run, search uses keywords only.
 4. **Check search** (no AI involved):
    ```bash
    python -m pytest gst_rag/test_amendment_graph.py
    python gst_rag/eval/run_retrieval.py --k 10 --source curated_gold_set_2026_04   # keyword-only was 58/77 = 0.753
    python gst_rag/eval/run_retrieval.py --k 10                                      # keyword-only 104/194 = 0.536
    python gst_rag/eval/run_retrieval.py --k 10 --gold gold_sources_v0.jsonl         # keyword-only 24/28
+   python gst_rag/eval/run_retrieval.py --k 10 --gold gold_company_v0.jsonl         # practitioner questions: keyword-only 49/140
    RERANKER=Qwen/Qwen3-Reranker-0.6B python gst_rag/eval/run_retrieval.py --k 10 --source curated_gold_set_2026_04
    ```
    Hybrid (keyword + meaning) and the reranker should beat the keyword-only numbers; keep each only if it does. These numbers on the full corpus have not been measured yet. On the CBIC-only corpus, hybrid search scored 0.79 and the reranker raised that to 0.87.

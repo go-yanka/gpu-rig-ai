@@ -149,8 +149,13 @@ def retrieve(question: str, queries: list[str], as_of: str) -> list[dict]:
     ranked = idx.apply_statute_share(sorted(score, key=score.get, reverse=True), K_ANSWER,
                                      lambda u: best[u]['kind'] in idx.STATUTE_KINDS)
     out = []
+    ranked = [u['unit_id'] for u in idx.collapse_families([best[r] for r in ranked])]
     for uid in ranked[:K_ANSWER]:
         u = dict(best[uid])
+        if u.get('parent_unit_id'):  # small-to-big: matched on the clause, answer from the whole passage
+            parent = index.unit_by_id(u['parent_unit_id'])
+            if parent:
+                u['matched_text'], u['text'] = u['text'], parent['text']
         u['fused'] = round(score[uid], 5)
         u['amended_by'] = hist.chain(u['doc_id'], as_of) if u['kind'] in ('notification', 'circular') else []
         out.append(u)
@@ -233,7 +238,7 @@ def answer(question: str, as_of: str | None = None) -> dict:
     units = retrieve(question, sp['queries'], as_of)
     result['sources'] = [{k: u.get(k) for k in ('citation', 'header', 'text', 'doc_id', 'kind', 'doc_date', 'path_en',
                                                  'amended_by', 'amendments', 'found_by', 'fused', 'page',
-                                                 'source', 'authority', 'url')} for u in units]
+                                                 'source', 'authority', 'url', 'matched_text')} for u in units]
     if not units and not result['rate_rows']:
         return {**result, 'status': 'not_found', 'confidence': 'none', 'answer': 'No GST document matched.'}
     rate_block = ''

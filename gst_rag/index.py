@@ -30,6 +30,7 @@ VEC = DATA / 'dense.npy'
 VEC_IDS = DATA / 'dense_ids.json'
 DEFAULT_MODEL = 'Qwen/Qwen3-Embedding-0.6B'
 RERANK_POOL = int(os.environ.get('RERANK_POOL', '40'))
+LEAF_WEIGHT = float(os.environ.get('W_LEAF', '0.6'))  # clause / Q&A units vs whole passages
 CANDIDATES = int(os.environ.get('CANDIDATES', '600'))  # per retriever, before source weighting
 STATUTE_SHARE = float(os.environ.get('STATUTE_SHARE', '0.4'))
 MAX_TOKENS = 512  # 95% of units are under ~400 tokens; caps attention cost on CPU
@@ -188,6 +189,23 @@ def source_weights(q: str) -> dict[str, float]:
     return w
 
 
+def collapse_families(units: list[dict]) -> list[dict]:
+    """A clause (leaf) and its parent passage say the same thing: keep whichever ranks first and drop
+    the other, so they do not take two of the top-k slots. Sibling clauses are all kept."""
+    out, leaf_parents, kept_ids = [], set(), set()
+    for u in units:
+        pid = u.get('parent_unit_id')
+        if pid and pid in kept_ids:
+            continue                      # parent already shown, it contains this clause
+        if not pid and u['unit_id'] in leaf_parents:
+            continue                      # one of its clauses is already shown
+        out.append(u)
+        kept_ids.add(u['unit_id'])
+        if pid:
+            leaf_parents.add(pid)
+    return out
+
+
 def apply_statute_share(ranked: list, k: int, is_statute, share: float = None) -> list:
     """Reorder so at least `share` of the top k are statute units, if any were retrieved.
 
@@ -211,6 +229,7 @@ class Index:
         self.con = sqlite3.connect(f'file:{DB}?mode=ro', uri=True, check_same_thread=False)
         self.vecs = self.model = None
         self._kinds: dict[int, str] = {}
+        self._leaf: dict[int, bool] = {}
         if VEC.exists() and VEC_IDS.exists():
             meta = json.loads(VEC_IDS.read_text())
             ids = [r[0] for r in self.con.execute('SELECT unit_id FROM unit ORDER BY rowid')]
@@ -230,11 +249,21 @@ class Index:
 
     def _kind(self, rowid: int) -> str:
         if rowid not in self._kinds:
-            self._kinds[rowid] = self.unit(rowid)['kind']
+            u = self.unit(rowid)
+            self._kinds[rowid] = u['kind']
+            self._leaf[rowid] = u.get('level') == 'leaf'
         return self._kinds[rowid]
+
+    def _is_leaf(self, rowid: int) -> bool:
+        self._kind(rowid)
+        return self._leaf[rowid]
 
     def unit(self, rowid: int) -> dict:
         return json.loads(self.con.execute('SELECT json FROM unit WHERE rowid=?', (rowid,)).fetchone()[0])
+
+    def unit_by_id(self, unit_id: str) -> dict | None:
+        row = self.con.execute('SELECT json FROM unit WHERE unit_id=?', (unit_id,)).fetchone()
+        return json.loads(row[0]) if row else None
 
     def keyword(self, q: str, n: int = 100) -> list[int]:
         words = [w for w in re.findall(r'[A-Za-z0-9]+', q.lower()) if len(w) > 1 and w not in _STOP]
@@ -260,20 +289,22 @@ class Index:
             for rank, rid in enumerate(lst):
                 score[rid] = score.get(rid, 0.0) + 1.0 / (60 + rank + 1)
         w = source_weights(q)
-        if any(v != 1.0 for v in w.values()):
+        if any(v != 1.0 for v in w.values()) or LEAF_WEIGHT != 1.0:
             for rid in score:
-                score[rid] *= w.get(self._kind(rid), 1.0)
+                score[rid] *= w.get(self._kind(rid), 1.0) * (LEAF_WEIGHT if self._is_leaf(rid) else 1.0)
         ranked = sorted(score, key=score.get, reverse=True)
         if statute_share:
             ranked = apply_statute_share(ranked, k, lambda r: self._kind(r) in STATUTE_KINDS, statute_share)
         import rerank
-        pool = ranked[:max(k, RERANK_POOL)] if rerank.enabled() else ranked[:k]
+        want = max(k, RERANK_POOL) if rerank.enabled() else k
         out = []
-        for rid in pool:
+        for rid in ranked:  # collapse clause/parent pairs while filling the pool
             u = self.unit(rid)
             u['score'] = round(score[rid], 5)
             u['found_by'] = [name for name, lst in zip(('keyword', 'meaning'), lists) if rid in lst]
-            out.append(u)
+            out = collapse_families(out + [u])
+            if len(out) >= want:
+                break
         if rerank.enabled():
             out = rerank.rerank(q, out, len(out))
             if statute_share:
