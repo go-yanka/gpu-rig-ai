@@ -1,6 +1,35 @@
-# Handoff: moving the GST RAG to the RTX 3090 machine
+# Handoff: moving the GST RAG to a local GPU machine
 
-The cloud build is done (Dec 2026). This is the checklist for the new local project. A Claude Code session started there should read this file, `README.md` and `VISION.md` first.
+The cloud build is done (16 Dec 2026). This is the checklist for the new local project. A Claude Code session started there should read this file, `README.md` and `VISION.md` first. Section 0 is the short path for the **RTX 2060 (6 GB)** machine; sections 2–4 were written for the RTX 3090 (24 GB) and apply there unchanged.
+
+## 0. Quick start on the RTX 2060 (6 GB)
+
+1. **Unzip** the code zip and every data part into one folder, after checking them against `SHA256SUMS` (section 1).
+2. **Set up Python** as in section 2, steps 1–3. Recent PyTorch CUDA builds support the 2060.
+3. **Finish the meaning-search index. Required: the cloud build stopped part way.**
+   ```bash
+   python gst_rag/index.py build
+   ```
+   It rebuilds the keyword index (a minute), reuses the 18,813 embeddings already in `data/dense_cache_*.npz` and embeds the remaining ~34,900 passages on the GPU (float16). Expect roughly 15–40 minutes. Until this has run, search uses keywords only.
+4. **Check search** (no AI involved):
+   ```bash
+   python -m pytest gst_rag/test_amendment_graph.py
+   python gst_rag/eval/run_retrieval.py --k 10 --source curated_gold_set_2026_04   # keyword-only was 58/77 = 0.753
+   python gst_rag/eval/run_retrieval.py --k 10                                      # keyword-only 104/194 = 0.536
+   python gst_rag/eval/run_retrieval.py --k 10 --gold gold_sources_v0.jsonl         # keyword-only 24/28
+   RERANKER=Qwen/Qwen3-Reranker-0.6B python gst_rag/eval/run_retrieval.py --k 10 --source curated_gold_set_2026_04
+   ```
+   Hybrid (keyword + meaning) and the reranker should beat the keyword-only numbers; keep each only if it does. These numbers on the full corpus have not been measured yet. On the CBIC-only corpus, hybrid search scored 0.79 and the reranker raised that to 0.87.
+5. **Try search before any LLM:** `python gst_rag/start_server.py --search-only`, then open the printed link.
+6. **Add a local answer model.** With 6 GB of GPU memory the search models (~1.2 GB each in float16) and the LLM have to share:
+   - **Start with `qwen3:4b`** (about 2.5 GB at 4-bit): `ollama pull qwen3:4b`, then a 12K-context version, because Ollama's default window silently cuts off the sources:
+     ```
+     printf "FROM qwen3:4b\nPARAMETER num_ctx 12288\nPARAMETER temperature 0\n" > Modelfile
+     ollama create gst-qwen3-4b -f Modelfile
+     python gst_rag/start_server.py --model gst-qwen3-4b --reranker Qwen/Qwen3-Reranker-0.6B
+     ```
+   - **For better answers, try `qwen3:8b`** (about 5 GB at 4-bit) with the search models on the CPU: set `EMBED_DEVICE=cpu` and `RERANK_DEVICE=cpu`. Query embedding on the CPU takes well under a second. The CPU reranker takes about 20 s per question, so leave it out if that is too slow.
+   - The 4B reranker and the 4B/8B embedding models in section 4 need the 3090.
 
 ## 1. What you are getting
 
@@ -10,16 +39,16 @@ The cloud build is done (Dec 2026). This is the checklist for the new local proj
   - `raw/gstcouncil/`: GST Council meeting agendas and minutes (1st–56th), FAQs and circulars, as downloaded;
   - `raw/gstn/advisories/`: the GSTN advisories, one HTML file each plus the portal's JSON per year;
   - `raw/drive/<folder id>/`: the PDFs from Vinamr ji's shared Drive folder (commentary, GSTAT, statute PDFs);
-  - `inventory.jsonl` (CBIC) and `inventory_extra.jsonl` (Council, GSTN): one record per document, with source URL or path, number, date, title and SHA-256;
+  - `inventory.jsonl` (CBIC) and `inventory_extra.jsonl` (Council, GSTN, Drive folder): one record per document, with source URL or path, number, date, title and SHA-256;
   - `history.jsonl`: CBIC's amendment records;
-  - `parsed/`: text, tables and amendment footnotes, with OCR text for the 18 scanned documents;
+  - `parsed/`: text, tables and amendment footnotes, with OCR text for scanned pages (18 CBIC documents, 3,155 Council pages, 157 pages in the Drive folder);
   - `units.jsonl`: 53,691 citable passages (9,640 CBIC, 36,431 Council and GSTN, 7,620 from Vinamr ji's folder);
-  - `index.sqlite`, `dense.npy`: keyword and meaning indexes (Qwen3-Embedding-0.6B);
+  - `index.sqlite`: keyword index. `dense_cache_Qwen_Qwen3-Embedding-0.6B.npz`: meaning-search embeddings done so far (18,813 of 53,691); `index.py build` finishes them and writes `dense.npy` (section 0, step 3);
   - `rates.sqlite`: the point-in-time rate table;
   - `amendments.sqlite`: the merged amendment graph.
-- **`SHA256SUMS`**: check all three zips after download (`sha256sum -c SHA256SUMS` on Linux, `Get-FileHash` in PowerShell).
+- **`SHA256SUMS`**: check every zip after download (`sha256sum -c SHA256SUMS` on Linux, `Get-FileHash` in PowerShell).
 
-Unzip all three into the same folder, so the result is `<folder>/gst_rag/...` with `gst_rag/data/` inside it.
+Unzip all of them into the same folder, so the result is `<folder>/gst_rag/...` with `gst_rag/data/` inside it.
 
 ## 2. Set up the machine (Windows or Linux)
 
