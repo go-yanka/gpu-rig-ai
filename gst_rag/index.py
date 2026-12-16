@@ -152,6 +152,29 @@ def build_dense(units: list[dict], model_name: str, batch: int) -> None:
 
 STATUTE_KINDS = ('act_section', 'rule_section')
 
+# Council papers and portal advisories are many (agenda papers alone are >half of all units) and are not law.
+# Unless the question is about them, their fused score is scaled down so they cannot crowd out the
+# Acts, Rules, notifications and circulars. Tuned on gold_v0 + gold_sources_v0 (see README).
+SOURCE_WEIGHT = {'council_agenda': float(os.environ.get('W_AGENDA', '0.6')),
+                 'council_minutes': float(os.environ.get('W_MINUTES', '0.8')),
+                 'council_faq': float(os.environ.get('W_FAQ', '0.9')),
+                 'council_circular': 1.0,
+                 'gstn_advisory': float(os.environ.get('W_GSTN', '0.9'))}
+_COUNCIL_INTENT = re.compile(r'\b(council|meeting|agenda|minutes|GoM|group of ministers|fitment committee|'
+                             r'law committee|recommend\w*)\b', re.I)
+_PORTAL_INTENT = re.compile(r'\b(portal|GSTN|advisory|offline tool|webinar|online|login|ARN|OTP|EVC|DSC|'
+                            r'utility|JSON|e-?invoice portal|how (?:do|can|to) (?:i|we)\b)', re.I)
+
+
+def source_weights(q: str) -> dict[str, float]:
+    w = dict(SOURCE_WEIGHT)
+    if _COUNCIL_INTENT.search(q):
+        for k in ('council_agenda', 'council_minutes', 'council_faq'):
+            w[k] = 1.0
+    if _PORTAL_INTENT.search(q):
+        w['gstn_advisory'] = 1.0
+    return w
+
 
 def apply_statute_share(ranked: list, k: int, is_statute, share: float = None) -> list:
     """Reorder so at least `share` of the top k are statute units, if any were retrieved.
@@ -178,9 +201,15 @@ class Index:
         self._kinds: dict[int, str] = {}
         if VEC.exists() and VEC_IDS.exists():
             meta = json.loads(VEC_IDS.read_text())
-            self.vecs = np.load(VEC).astype(np.float32)
-            self.row_of = {u: i + 1 for i, u in enumerate(meta['unit_ids'])}
-            self.model_name = model_name or meta['model']
+            ids = [r[0] for r in self.con.execute('SELECT unit_id FROM unit ORDER BY rowid')]
+            if meta['unit_ids'] != ids:  # vectors were built for another set of units: never mix them up
+                import sys
+                print(f"WARNING: dense vectors ({len(meta['unit_ids'])}) do not match the keyword index ({len(ids)}); "
+                      f"meaning search is off until `python gst_rag/index.py build` is rerun", file=sys.stderr)
+            else:
+                self.vecs = np.load(VEC).astype(np.float32)
+                self.row_of = {u: i + 1 for i, u in enumerate(meta['unit_ids'])}
+                self.model_name = model_name or meta['model']
 
     def _model(self):
         if self.model is None:
@@ -218,6 +247,10 @@ class Index:
         for lst in lists:
             for rank, rid in enumerate(lst):
                 score[rid] = score.get(rid, 0.0) + 1.0 / (60 + rank + 1)
+        w = source_weights(q)
+        if any(v != 1.0 for v in w.values()):
+            for rid in score:
+                score[rid] *= w.get(self._kind(rid), 1.0)
         ranked = sorted(score, key=score.get, reverse=True)
         if statute_share:
             ranked = apply_statute_share(ranked, k, lambda r: self._kind(r) in STATUTE_KINDS, statute_share)

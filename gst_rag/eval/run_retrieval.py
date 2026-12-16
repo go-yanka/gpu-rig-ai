@@ -35,6 +35,9 @@ def ref_matchers(ref: str):
 def hit(unit: dict, ref: str) -> bool:
     """The unit must cover the expected provision: its own citation is the provision itself or
     an ancestor on the same path (Section 17(5) covers 17(5)(a); Section 17(1) does not)."""
+    if ref.startswith('doc:'):  # a whole document is expected (Council minutes, GSTN advisory, ...)
+        want = ref[4:]
+        return unit['doc_id'] == want or unit['doc_id'].startswith(want + ':')
     keys, act, head = ref_matchers(ref)
     if head:
         return head in unit['text']
@@ -57,8 +60,9 @@ def main() -> None:
     ap.add_argument('--k', type=int, default=10)
     ap.add_argument('--source')
     ap.add_argument('--show-misses', action='store_true')
+    ap.add_argument('--gold', default='gold_v0.jsonl', help='test set file in eval/ (e.g. gold_sources_v0.jsonl)')
     a = ap.parse_args()
-    items = [json.loads(l) for l in (HERE / 'gold_v0.jsonl').open(encoding='utf-8')]
+    items = [json.loads(l) for l in (HERE / a.gold).open(encoding='utf-8')]
     items = [i for i in items if i['answerable'] and i['expected_refs'] and (not a.source or i['source'] == a.source)]
     index = idx.Index()
     hits, misses = 0, []

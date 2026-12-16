@@ -1,6 +1,6 @@
 # GST Research RAG
 
-A fresh, GST-only retrieval system over official CBIC documents, built in December 2026. It answers questions about Indian GST with verbatim citations. It says what was in force on a given date, and it abstains rather than guesses.
+A fresh, GST-only retrieval system over official GST documents (CBIC, the GST Council and the GST Network), built in December 2026. It answers questions about Indian GST with verbatim citations. It says what was in force on a given date, and it abstains rather than guesses.
 
 This replaces nothing: the earlier all-CBIC project (`rag/`, `reingest_spec/`, `pilot/`) is parked.
 
@@ -21,6 +21,17 @@ All pulled from taxinformation.cbic.gov.in on 14 Dec 2026 (`acquire.py`):
 - **Downloaded:** 2,245 files, 462 MB.
 - **Server-side gaps:** 3 files the server won't return (30/2017-CT and 2 corrigenda), and 13 listings with no file.
 - **Scanned:** 18 documents are image-only and are OCRed with Tesseract (`ocr.py`).
+
+### Added 16 Dec 2026 from Vinamr's sheet (`sources_extra.py`)
+
+| Source | Documents | Weight in answers |
+|---|---|---|
+| GST Council meetings 1st–56th (2016–2025): agenda papers and minutes, gstcouncil.gov.in | 56 agendas + 56 minutes, 22,644 pages (3,155 scanned pages OCRed) | Council record: recommendations, not law |
+| GST Council FAQs | 37 listed, 34 distinct files (3 are listed twice) | Guidance, not law |
+| GST Council circulars/advisories | 3 | Guidance, not law |
+| GSTN advisories ("News and Updates", services.gst.gov.in), 2017–2026 | 669 listed, 656 distinct (13 posted twice) | Portal procedure, not law |
+
+The sheet lists 694 GSTN advisories: the portal's numbering reaches 694, but it currently serves 669, so about 25 appear to have been withdrawn. The GSTN portal rejects plain HTTP clients, so `sources_extra.py gstn` reads the same JSON its own page uses, from a headless browser (Playwright). Every passage carries `source` and `authority` (law / CBIC clarification / Council record / guidance / portal advisory). The UI shows it on each source, and the answer prompt tells the model that Council papers and portal advisories are not law.
 
 Acts and Rules come from the site's **section pages**, not the whole-Act PDFs. The PDFs are years stale (the CGST Act PDF is as of Sep 2022). The section pages are current and carry every amendment footnote with its "w.e.f." date.
 
@@ -101,4 +112,6 @@ GST_TOKENS=tokens.json GST_ADMIN_TOKEN=<secret> LLM_URL=http://127.0.0.1:11434 L
 
 Without a model, `python gst_rag/dev/mock_llm.py --port 9555` with `LLM_URL=http://127.0.0.1:9555` exercises the plumbing. Its answers are fake.
 
-`gst_rag/data/` (about 0.5 GB) is git-ignored and can be rebuilt from CBIC with the commands above.
+For the GST Council and GSTN sources: `python gst_rag/sources_extra.py council && python gst_rag/sources_extra.py gstn` (the second needs `pip install playwright && playwright install chromium`), then the parse / ocr / build_units / index steps above.
+
+`gst_rag/data/` (about 2.3 GB, 1.7 GB of it GST Council PDFs) is git-ignored and can be rebuilt from the sources with the commands above.

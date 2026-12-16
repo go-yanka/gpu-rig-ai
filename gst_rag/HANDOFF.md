@@ -5,12 +5,14 @@ The cloud build is done (Dec 2026). This is the checklist for the new local proj
 ## 1. What you are getting
 
 - **`gst_rag_code_<date>.zip`**: everything in `gst_rag/`. The same code is on GitHub at `go-yanka/gpu-rig-ai`, branch `claude/update-cbic-status-j9HYF`.
-- **`gst_rag_data_<date>_part1of2.zip` and `_part2of2.zip`**: `gst_rag/data/`, about 575 MB unpacked, split in two because of the 400 MB download limit. Each part is a normal zip; unzip both into the same folder:
-  - `raw/`: the 2,245 original CBIC files (PDFs and section HTML), at CBIC's own paths;
-  - `inventory.jsonl`: one record per document, with source path, number, date, title and SHA-256;
+- **`gst_rag_data_<date>_partNofM.zip`**: `gst_rag/data/`, about 2.3 GB unpacked, split into parts under the 400 MB download limit. Each part is a normal zip; unzip all of them into the same folder:
+  - `raw/tax_repository/`: the 2,245 original CBIC files (PDFs and section HTML), at CBIC's own paths;
+  - `raw/gstcouncil/`: GST Council meeting agendas and minutes (1st–56th), FAQs and circulars, as downloaded;
+  - `raw/gstn/advisories/`: the GSTN advisories, one HTML file each plus the portal's JSON per year;
+  - `inventory.jsonl` (CBIC) and `inventory_extra.jsonl` (Council, GSTN): one record per document, with source URL or path, number, date, title and SHA-256;
   - `history.jsonl`: CBIC's amendment records;
   - `parsed/`: text, tables and amendment footnotes, with OCR text for the 18 scanned documents;
-  - `units.jsonl`: 9,640 citable passages;
+  - `units.jsonl`: 46,071 citable passages (9,640 CBIC, 36,431 Council and GSTN);
   - `index.sqlite`, `dense.npy`: keyword and meaning indexes (Qwen3-Embedding-0.6B);
   - `rates.sqlite`: the point-in-time rate table;
   - `amendments.sqlite`: the merged amendment graph.
@@ -73,6 +75,7 @@ cloudflared tunnel --url http://localhost:9700                                  
 python gst_rag/acquire.py inventory && python gst_rag/acquire.py download && python gst_rag/acquire.py history
 python gst_rag/parse.py && python gst_rag/ocr.py && python gst_rag/build_units.py && python gst_rag/index.py build
 python gst_rag/amendments.py && python gst_rag/rates.py build
+python gst_rag/sources_extra.py council && python gst_rag/sources_extra.py gstn   # then parse/ocr/build_units/index again
 ```
 
 Each step is incremental where it can be: it re-downloads only changed files and re-embeds only changed passages.
@@ -82,11 +85,12 @@ Each step is incremental where it can be: it re-downloads only changed files and
 1. **Steps 4A–4C above**, then answer-quality testing with Vinamr.
 2. **Durable document store (R3).** Move `gst_rag/data/raw/` to permanent storage (D: drive or similar) and back it up.
 3. **Exact line-level citations (R4).** Character offsets and page/line positions per passage, and highlighting of the lines in the original PDF.
-4. **Read Vinamr's spec sheet as the source registry (R1)** and add the next source types: court judgments, GST Council minutes (R2).
-5. **Wider rate-table coverage.**
+4. **Read Vinamr's spec sheet as the source registry (R1)** and add the next source types: court judgments (R2). GST Council meetings, FAQs and circulars, and GSTN advisories are in (16 Dec 2026).
+5. **Split Council minutes by agenda item.** Today they are cut into ~1,500-character passages with page numbers. Cutting at agenda items ("Agenda Item 5: ...") would let answers cite "56th meeting, Agenda Item 5" and link decisions to the notifications that implemented them.
+6. **Wider rate-table coverage.**
    - Wording patterns: 18 amending notifications to 1/2017-CT(R) still use wording the replay doesn't parse. Their rows are flagged, not wrong.
    - Other notifications: services (11/2017-CT(R)), exemptions (2/2017-CT(R)) and the GST 2.0 counterparts.
-6. **Deep-research mode (R6), the case database (R11), plain-language rewrites (R5)** once retrieval and answers are solid.
+7. **Deep-research mode (R6), the case database (R11), plain-language rewrites (R5)** once retrieval and answers are solid.
 
 ## Known gaps (as of handoff)
 
@@ -94,3 +98,5 @@ Each step is incremental where it can be: it re-downloads only changed files and
 - 237 GST forms are listed but not downloaded or indexed.
 - CBIC's own amendment records lag. Links read from the notification text fill the gap, and the answer says which source each link came from.
 - Answer quality is unmeasured: no answer model has run yet.
+- 3,155 Council pages are OCR text (English model only), so expect misread digits; Hindi pages need `tesseract-ocr-hin`, which `ocr.py` uses automatically when installed.
+- About 190 GSTN advisories link to PDF attachments (manuals, FAQs) that are not downloaded yet; the advisory text itself is indexed.

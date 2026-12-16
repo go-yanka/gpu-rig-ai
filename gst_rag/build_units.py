@@ -36,8 +36,38 @@ def uid(*parts) -> str:
     return hashlib.sha1('|'.join(map(str, parts)).encode()).hexdigest()[:16]
 
 
+# What weight a passage carries. Shown with every hit so law is never confused with commentary.
+AUTHORITY = {'act_section': 'law', 'rule_section': 'law', 'notification': 'law',
+             'circular': 'clarification', 'instruction': 'clarification', 'order': 'law',
+             'council_minutes': 'council_record', 'council_agenda': 'council_record',
+             'council_faq': 'guidance', 'council_circular': 'guidance', 'gstn_advisory': 'portal_advisory'}
+AUTHORITY_LABEL = {'law': 'Law', 'clarification': 'CBIC clarification',
+                   'council_record': 'GST Council record (recommendation, not law)',
+                   'guidance': 'GST Council guidance (not law)',
+                   'portal_advisory': 'GSTN portal advisory (procedure, not law)'}
+
+
+def _extra_citation(doc: dict) -> str | None:
+    k, d = doc['kind'], doc.get('date')
+    on = f' dated {d}' if d else ''
+    if k in ('council_minutes', 'council_agenda'):
+        what = 'Minutes' if k == 'council_minutes' else 'Agenda'
+        vol = f", Volume {doc['volume']}" if doc.get('volume') else ''
+        return f"{what} of the {doc.get('number')}{vol}{on}"
+    if k == 'council_faq':
+        return f"GST Council FAQ: {doc.get('title')}"
+    if k == 'council_circular':
+        return f"GST Council Circular/Advisory No. {doc.get('number')}{on}"
+    if k == 'gstn_advisory':
+        return f"GSTN Advisory: {doc.get('title')}{on}"
+    return None
+
+
 def citation(doc: dict, sub: str | None = None) -> str:
     k, num = doc['kind'], (doc.get('number') or '').strip()
+    extra = _extra_citation(doc)
+    if extra:
+        return extra
     if k in ('act_section', 'rule_section'):
         src = _SHORT_ACT.get(doc.get('series') or '', doc.get('series') or '')
         c = f'{src}, {num}' if num else src
@@ -57,8 +87,14 @@ def citation(doc: dict, sub: str | None = None) -> str:
 
 def header(doc: dict, sub: str | None = None) -> str:
     bits = [citation(doc, sub)]
-    if doc.get('title'):
+    if doc.get('title') and doc['kind'] not in ('council_faq', 'gstn_advisory'):
         bits.append(doc['title'])
+    if doc['kind'] in ('council_minutes', 'council_agenda') and doc.get('venue'):
+        bits.append(f"Venue: {doc['venue']}")
+    if doc['kind'] == 'gstn_advisory' and doc.get('module'):
+        bits.append(f"Module: {doc['module']}")
+    if AUTHORITY.get(doc['kind']) not in (None, 'law', 'clarification'):
+        bits.append(AUTHORITY_LABEL[AUTHORITY[doc['kind']]])
     if doc['kind'] == 'notification' and doc.get('series'):
         bits.append(f"Series: {doc['series']}")
     return ' — '.join(bits)
@@ -173,7 +209,9 @@ def main() -> None:
                        'series': doc.get('series'), 'number': doc.get('number'), 'doc_date': doc.get('date'),
                        'title': doc.get('title'), 'citation': cite, 'header': header(doc, u.get('sub')),
                        'text': u['text'], 'page': u.get('page'), 'seq': i, 'path_en': doc.get('path_en'),
-                       'amendments': u.get('amendments') or [], 'last_amended': u.get('last_amended')}
+                       'amendments': u.get('amendments') or [], 'last_amended': u.get('last_amended'),
+                       'source': doc.get('source') or 'CBIC', 'authority': AUTHORITY.get(doc['kind'], 'other'),
+                       'url': doc.get('url')}
                 f.write(json.dumps(rec, ensure_ascii=False) + '\n')
                 n_units += 1
     print(f'{n_docs} documents -> {n_units} units -> {DATA / "units.jsonl"}')

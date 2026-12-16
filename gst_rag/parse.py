@@ -29,6 +29,7 @@ _INSTR = re.compile(r'(Notification\s+No\.?\s*[\w./()-]+(?:\s*-\s*[A-Za-z.()\s]+
                     r'|Order\s+No\.?\s*[\w./-]+\s*-?\s*[A-Za-z.()\s]*?(?=\s+dated|,|$)'
                     r'|s(?:ection|\.)\s*\d+\s+of\s+The\s+[A-Z][\w\s(),.]*?Act,?\s*\d{4})', re.I)
 _SCANNED_CHARS = 120
+INVENTORIES = ('inventory.jsonl', 'inventory_extra.jsonl')  # CBIC + GST Council / GSTN (sources_extra.py)
 
 
 def _clean(t: str) -> str:
@@ -103,18 +104,33 @@ def _wants_tables(r: dict) -> bool:
     return r['kind'] == 'notification' and '(Rate)' in (r.get('series') or '')
 
 
+def parse_text_html(raw: str) -> dict:
+    """A single web page that is one document (GSTN advisory): body text, block elements as paragraphs."""
+    from bs4 import BeautifulSoup
+    soup = BeautifulSoup(raw, 'lxml')
+    body = soup.body or soup
+    for tag in body.find_all(['p', 'li', 'h1', 'h2', 'h3', 'h4', 'tr', 'div', 'br']):
+        tag.insert_before('\n\n')
+    text = re.sub(r'[ \t\xa0\u200b]+', ' ', body.get_text())
+    text = re.sub(r'\n\s*\n+', '\n\n', text).strip()
+    return {'format': 'text', 'pages': [text], 'tables': [], 'scanned_pages': [], 'page_count': 1}
+
+
 def parse_one(r: dict) -> tuple[str, str]:
     out = OUT / (r['doc_id'].replace(':', '_') + '.json')
     src = DATA / 'raw' / r['path_en']
     try:
-        if r['path_en'].lower().endswith(('.html', '.htm')):
+        if r['kind'] == 'gstn_advisory':
+            parsed = parse_text_html(src.read_text(encoding='utf-8', errors='replace'))
+        elif r['path_en'].lower().endswith(('.html', '.htm')):
             parsed = parse_html(src.read_text(encoding='utf-8', errors='replace'))
         else:
             parsed = parse_pdf(src.read_bytes(), _wants_tables(r))
     except Exception as e:
         return r['doc_id'], f'error: {e!r}'[:200]
     parsed['doc'] = {k: r.get(k) for k in ('doc_id', 'kind', 'series', 'number', 'date', 'title', 'path_en',
-                                           'order', 'act_id', 'rule_id', 'chapter_id', 'is_amended', 'is_omitted')}
+                                           'order', 'act_id', 'rule_id', 'chapter_id', 'is_amended', 'is_omitted',
+                                           'source', 'url', 'meeting_no', 'venue', 'volume', 'module')}
     out.write_text(json.dumps(parsed, ensure_ascii=False), encoding='utf-8')
     return r['doc_id'], 'ok'
 
@@ -125,8 +141,9 @@ def main() -> None:
     ap.add_argument('--workers', type=int, default=3)
     a = ap.parse_args()
     OUT.mkdir(parents=True, exist_ok=True)
-    rows = [json.loads(l) for l in (DATA / 'inventory.jsonl').open(encoding='utf-8')]
-    todo = [r for r in rows if r.get('sha256_en') and r.get('path_en') and r['kind'] != 'form'
+    rows = [json.loads(l) for inv in INVENTORIES if (DATA / inv).exists()
+            for l in (DATA / inv).open(encoding='utf-8')]
+    todo = [r for r in rows if r.get('sha256_en') and r.get('path_en') and r['kind'] != 'form' and not r.get('duplicate_of')
             and (DATA / 'raw' / r['path_en']).exists()
             and (a.force or not (OUT / (r['doc_id'].replace(':', '_') + '.json')).exists())]
     print(f'parsing {len(todo)} documents', flush=True)

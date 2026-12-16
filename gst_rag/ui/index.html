@@ -60,7 +60,7 @@ fieldset{border:0;padding:0;margin:10px 0}legend{font-weight:600;font-size:13px;
   <div class="who" id="who"></div>
 </div></header>
 <main>
-  <p class="small muted">Internal test build. Answers come only from CBIC GST documents and are not legal advice — open the quoted source before relying on anything.</p>
+  <p class="small muted">Internal test build. Answers come only from official GST documents (CBIC, GST Council, GSTN) and are not legal advice — open the quoted source before relying on anything.</p>
 
   <section id="tab-login" hidden class="card">
     <h3 style="margin-top:0">Tester key</h3>
@@ -132,13 +132,16 @@ function md(s){let h=esc(s);h=h.replace(/\*&quot;([\s\S]+?)&quot;\*/g,'<em class
   .replace(/\[S(\d+)\]/g,'<span class="cite" data-s="$1">[S$1]</span>').replace(/⚠\[quote not found in source\]/g,'<b class="err">⚠ quote not found in source</b>');
   return h.split(/\n{2,}/).map(p=>`<p>${p.replace(/\n/g,'<br>')}</p>`).join('')}
 const BANNER={high:['b-high','Every quote checked word-for-word against the source'],medium:['b-medium','Partly supported — check the sources'],
-  low:['b-low','Not supported by verified quotes — do not rely on this'],not_found:['b-none','Not found in the CBIC GST documents searched'],out_of_scope:['b-none','Outside GST'],search_only:['b-none','Search results only — no AI-written answer in this build']};
+  low:['b-low','Not supported by verified quotes — do not rely on this'],not_found:['b-none','Not found in the GST documents searched'],out_of_scope:['b-none','Outside GST'],search_only:['b-none','Search results only — no AI-written answer in this build']};
 function rateTable(rows){if(!rows.length)return'<p class="small">No matching rows.</p>';return`<table><tr><th>Notification</th><th>Sch / S.No.</th><th>HSN</th><th>Description</th><th>CGST</th><th>IGST</th></tr>${rows.map(r=>`<tr><td>${esc(r.base)}</td><td>${esc(r.schedule)} / ${esc(r.sno)}</td><td>${esc(r.hsn)}</td><td>${esc(r.description)}${r.amendments.length?`<div>${r.amendments.map(a=>`<span class="tag warn" title="${esc(a.excerpt)}">amended by ${esc(a.by_number)} (${esc(a.by_date)})</span>`).join('')}</div>`:''}</td><td>${esc(r.cgst_rate)}%</td><td>${esc(r.igst_rate)}%</td></tr>`).join('')}</table>`}
 function srcHtml(s,i){const ab=s.amended_by||[];
   const am=!ab.length?'':ab.length<=3?ab.map(h=>`<span class="tag warn">${esc(h.relation||'amended')} by ${esc(h.by_number)} (${esc(h.by_date)})</span>`).join('')
     :`<details class="small"><summary class="small" style="font-weight:400"><span class="tag warn">changed ${ab.length} times by the as-on date — latest ${esc(ab[ab.length-1].by_number)} (${esc(ab[ab.length-1].by_date)})</span></summary>${ab.map(h=>`<span class="tag warn">${esc(h.by_number)} (${esc(h.by_date)})</span>`).join('')}</details>`;
   const fn=(s.amendments||[]).map(a=>`<span class="tag warn" title="${esc(a.text)}">${esc(a.action||'amended')}${a.wef?' w.e.f. '+esc(a.wef):''}</span>`).join('');
-  return`<div class="src" id="src-${i}"><h4>[S${i}] ${esc(s.citation)}</h4><div class="small muted">${esc(s.header)}</div><div>${am}${fn}${(s.found_by||[]).map(f=>`<span class="tag">${esc(f)}</span>`).join('')}</div><details><summary class="small">Source text</summary><pre>${esc(s.text)}</pre></details></div>`}
+  const au={law:'Law',clarification:'CBIC clarification',council_record:'Council record — not law',guidance:'Guidance — not law',portal_advisory:'Portal advisory — not law'}[s.authority]||'';
+  const pg=s.page&&s.kind!=='gstn_advisory'?`, page ${s.page}`:'';
+  const link=s.url?` · <a href="${esc(s.url)}" target="_blank" rel="noopener">original</a>`:'';
+  return`<div class="src" id="src-${i}"><h4>[S${i}] ${esc(s.citation)}${esc(pg)}</h4>${au?`<span class="tag${s.authority==='law'?'':' warn'}">${esc(au)}</span>`:''}<span class="small muted">${esc(s.source||'CBIC')}${link}</span><div class="small muted">${esc(s.header)}</div><div>${am}${fn}${(s.found_by||[]).map(f=>`<span class="tag">${esc(f)}</span>`).join('')}</div><details><summary class="small">Source text</summary><pre>${esc(s.text)}</pre></details></div>`}
 
 $('#askBtn').onclick = async () => {
   const question=$('#q').value.trim(); if(question.length<3)return;

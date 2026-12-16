@@ -36,7 +36,8 @@ K_PER_QUERY, K_ANSWER = 30, 10
 ANSWER_MODE = os.environ.get('ANSWER_MODE', 'llm')
 
 SPOT_SYSTEM = """You are a research librarian for Indian GST law (CGST/IGST/UTGST Acts and Rules,
-GST rate and exemption notifications, CBIC circulars, instructions and orders).
+GST rate and exemption notifications, CBIC circulars, instructions and orders, GST Council meeting
+agenda and minutes, GST Council FAQs and advisories, and GSTN portal advisories).
 Given a user's question (possibly a long business scenario, possibly in Hindi), DO NOT answer it.
 Return JSON only:
 {"issues": ["one line per legal issue"],
@@ -46,7 +47,8 @@ Return JSON only:
  "rate_items": ["goods or services whose GST rate is asked, if any"],
  "in_scope": true}
 in_scope is false only when the question is clearly not about GST (income tax, customs duty,
-company law, banking). If unsure, true."""
+company law, banking). Questions about GST Council meetings or decisions and GST portal procedures
+are in scope. If unsure, true."""
 
 ANSWER_SYSTEM = """You answer questions on Indian GST law ONLY from the SOURCES given.
 Rules:
@@ -60,7 +62,10 @@ Rules:
 4. If the sources do not contain the answer, reply with one line:
    NOT_FOUND: <what is missing>
 5. Answer in the language of the question; keep quotes in the source language.
-6. End with **Conclusion:** one sentence. Under 350 words in total."""
+6. End with **Conclusion:** one sentence. Under 350 words in total.
+7. Weigh sources by authority: Acts, Rules and notifications are law; CBIC circulars are binding
+   clarifications for officers. GST Council agenda/minutes, FAQs and GSTN portal advisories are NOT law:
+   cite them as background, recommendations or procedure and say so, never as the legal rule itself."""
 
 
 def llm(system: str, user: str, max_tokens: int = 900, as_json: bool = False) -> str:
@@ -220,14 +225,15 @@ def answer(question: str, as_of: str | None = None) -> dict:
               'rate_rows': [], 'sources': [], 'status': None}
     if not sp['in_scope']:
         return {**result, 'status': 'out_of_scope', 'confidence': 'none',
-                'answer': 'This question is outside GST law; this service answers only from CBIC GST documents.'}
+                'answer': 'This question is outside GST law; this service answers only from official GST documents (CBIC, GST Council, GSTN).'}
     for item in sp['rate_items']:
         result['rate_rows'] += rates.lookup(item, as_of, limit=3)
     units = retrieve(question, sp['queries'], as_of)
     result['sources'] = [{k: u.get(k) for k in ('citation', 'header', 'text', 'doc_id', 'kind', 'doc_date', 'path_en',
-                                                 'amended_by', 'amendments', 'found_by', 'fused')} for u in units]
+                                                 'amended_by', 'amendments', 'found_by', 'fused', 'page',
+                                                 'source', 'authority', 'url')} for u in units]
     if not units and not result['rate_rows']:
-        return {**result, 'status': 'not_found', 'confidence': 'none', 'answer': 'No CBIC GST document matched.'}
+        return {**result, 'status': 'not_found', 'confidence': 'none', 'answer': 'No GST document matched.'}
     rate_block = ''
     if result['rate_rows']:
         rate_block = 'RATE TABLE (parsed from the base rate notification in force on the as-of date):\n' + '\n'.join(
@@ -244,7 +250,7 @@ def answer(question: str, as_of: str | None = None) -> dict:
     raw = llm(ANSWER_SYSTEM, user)
     if raw.strip().upper().startswith('NOT_FOUND'):
         return {**result, 'status': 'not_found', 'confidence': 'none',
-                'answer': 'Not found in the CBIC GST documents searched. ' + raw.split(':', 1)[-1].strip()}
+                'answer': 'Not found in the GST documents searched. ' + raw.split(':', 1)[-1].strip()}
     v = verify(raw, units)
     conf = ('high' if len(v['verified']) >= 2 and not v['unverified'] and not v['unknown_citations']
             else 'medium' if v['verified'] and not v['unknown_citations'] else 'low')
