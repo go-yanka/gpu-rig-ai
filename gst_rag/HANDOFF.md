@@ -9,10 +9,11 @@ The cloud build is done (Dec 2026). This is the checklist for the new local proj
   - `raw/tax_repository/`: the 2,245 original CBIC files (PDFs and section HTML), at CBIC's own paths;
   - `raw/gstcouncil/`: GST Council meeting agendas and minutes (1st–56th), FAQs and circulars, as downloaded;
   - `raw/gstn/advisories/`: the GSTN advisories, one HTML file each plus the portal's JSON per year;
+  - `raw/drive/<folder id>/`: the PDFs from Vinamr ji's shared Drive folder (commentary, GSTAT, statute PDFs);
   - `inventory.jsonl` (CBIC) and `inventory_extra.jsonl` (Council, GSTN): one record per document, with source URL or path, number, date, title and SHA-256;
   - `history.jsonl`: CBIC's amendment records;
   - `parsed/`: text, tables and amendment footnotes, with OCR text for the 18 scanned documents;
-  - `units.jsonl`: 46,071 citable passages (9,640 CBIC, 36,431 Council and GSTN);
+  - `units.jsonl`: 53,691 citable passages (9,640 CBIC, 36,431 Council and GSTN, 7,620 from Vinamr ji's folder);
   - `index.sqlite`, `dense.npy`: keyword and meaning indexes (Qwen3-Embedding-0.6B);
   - `rates.sqlite`: the point-in-time rate table;
   - `amendments.sqlite`: the merged amendment graph.
@@ -75,7 +76,8 @@ cloudflared tunnel --url http://localhost:9700                                  
 python gst_rag/acquire.py inventory && python gst_rag/acquire.py download && python gst_rag/acquire.py history
 python gst_rag/parse.py && python gst_rag/ocr.py && python gst_rag/build_units.py && python gst_rag/index.py build
 python gst_rag/amendments.py && python gst_rag/rates.py build
-python gst_rag/sources_extra.py council && python gst_rag/sources_extra.py gstn   # then parse/ocr/build_units/index again
+python gst_rag/sources_extra.py council && python gst_rag/sources_extra.py gstn && python gst_rag/sources_extra.py drive
+# then parse / ocr / build_units / index again
 ```
 
 Each step is incremental where it can be: it re-downloads only changed files and re-embeds only changed passages.

@@ -30,6 +30,7 @@ VEC = DATA / 'dense.npy'
 VEC_IDS = DATA / 'dense_ids.json'
 DEFAULT_MODEL = 'Qwen/Qwen3-Embedding-0.6B'
 RERANK_POOL = int(os.environ.get('RERANK_POOL', '40'))
+CANDIDATES = int(os.environ.get('CANDIDATES', '600'))  # per retriever, before source weighting
 STATUTE_SHARE = float(os.environ.get('STATUTE_SHARE', '0.4'))
 MAX_TOKENS = 512  # 95% of units are under ~400 tokens; caps attention cost on CPU
 # bfloat16 ran 4x faster than float32 on the CPUs this was built on; override with EMBED_DTYPE=float32
@@ -159,15 +160,26 @@ SOURCE_WEIGHT = {'council_agenda': float(os.environ.get('W_AGENDA', '0.6')),
                  'council_minutes': float(os.environ.get('W_MINUTES', '0.8')),
                  'council_faq': float(os.environ.get('W_FAQ', '0.9')),
                  'council_circular': 1.0,
-                 'gstn_advisory': float(os.environ.get('W_GSTN', '0.9'))}
+                 'gstn_advisory': float(os.environ.get('W_GSTN', '0.9')),
+                 'commentary': float(os.environ.get('W_COMMENTARY', '0.6')),
+                 'statute_pdf': float(os.environ.get('W_STATUTE_PDF', '0.6')),  # prefer the current section pages
+                 'gstat_notice': float(os.environ.get('W_GSTAT', '0.8'))}
 _COUNCIL_INTENT = re.compile(r'\b(council|meeting|agenda|minutes|GoM|group of ministers|fitment committee|'
                              r'law committee|recommend\w*)\b', re.I)
 _PORTAL_INTENT = re.compile(r'\b(portal|GSTN|advisory|offline tool|webinar|online|login|ARN|OTP|EVC|DSC|'
                             r'utility|JSON|e-?invoice portal|how (?:do|can|to) (?:i|we)\b)', re.I)
 
 
+_TRIBUNAL_INTENT = re.compile(r'\b(GSTAT|tribunal|bench|benches)\b', re.I)
+_AMEND_ACT_INTENT = re.compile(r'\b(amendment act|finance act|finance \(no\. ?\d\) act)\b', re.I)
+
+
 def source_weights(q: str) -> dict[str, float]:
     w = dict(SOURCE_WEIGHT)
+    if _TRIBUNAL_INTENT.search(q):
+        w['gstat_notice'] = 1.0
+    if _AMEND_ACT_INTENT.search(q):
+        w['statute_pdf'] = 1.0
     if _COUNCIL_INTENT.search(q):
         for k in ('council_agenda', 'council_minutes', 'council_faq'):
             w[k] = 1.0
@@ -241,7 +253,7 @@ class Index:
         top = np.argpartition(-sims, min(n, len(sims) - 1))[:n]
         return [int(i) + 1 for i in top[np.argsort(-sims[top])]]
 
-    def search(self, q: str, k: int = 20, n: int = 100, statute_share: float = STATUTE_SHARE) -> list[dict]:
+    def search(self, q: str, k: int = 20, n: int = CANDIDATES, statute_share: float = STATUTE_SHARE) -> list[dict]:
         lists = [self.keyword(q, n), self.dense(q, n)]
         score: dict[int, float] = {}
         for lst in lists:

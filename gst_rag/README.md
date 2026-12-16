@@ -31,6 +31,18 @@ All pulled from taxinformation.cbic.gov.in on 14 Dec 2026 (`acquire.py`):
 | GST Council circulars/advisories | 3 | Guidance, not law |
 | GSTN advisories ("News and Updates", services.gst.gov.in), 2017–2026 | 669 listed, 656 distinct (13 posted twice) | Portal procedure, not law |
 
+**Vinamr ji's Drive folder "GST Project 16-12-2026"** (`sources_extra.py drive`; the folder is public by link, so it is listed and downloaded without signing in, and re-running picks up new files): 48 PDFs, 46 distinct.
+
+| Kind | Files | Weight in answers |
+|---|---|---|
+| Expert commentary: ICAI Background Material on GST Vol. I–II, handbooks (returns, e-way bills, job work, government supplies, agriculture, …), technical guides on GSTR-9/9C, sectoral guides (FMCG, education, healthcare, textiles), a compilation of judicial and advance rulings, an article on GST 2.0 | 19 | Commentary: interpretation, not law (attributed by title) |
+| GSTAT: Procedure Rules 2025, bench creation and allocation, members, roster, appeal due-date extension, help desk notice, compilation of instructions | 10 | Official notice (the Procedure Rules themselves are rules) |
+| Statute PDFs: CGST Act and Rules, amendment Acts 2018–2024, Finance Act extracts 2024–2026, J&K extension, Settlement of Funds Rules 2017 and 2026 | 17 | Law, but searched after the CBIC section pages, which carry the current amended text |
+
+These are third-party publications (most are ICAI's). They are indexed for internal research and cited by title; republishing their text would need the publishers' permission.
+
+**Search tuning after adding them.** Keyword search used to fetch 100 candidates per retriever; the new material filled that pool before the law could get in (curated recall fell from 0.71 to 0.62). It now fetches 600 candidates, and down-weights non-law kinds unless the question is about them (Council, portal, tribunal, amendment Acts). Keyword-only top-10 recall: curated 0.753 (CBIC-only was 0.714), all questions with refs 0.536 (was 0.469), new-source questions 24/28.
+
 The sheet lists 694 GSTN advisories: the portal's numbering reaches 694, but it currently serves 669, so about 25 appear to have been withdrawn. The GSTN portal rejects plain HTTP clients, so `sources_extra.py gstn` reads the same JSON its own page uses, from a headless browser (Playwright). Every passage carries `source` and `authority` (law / CBIC clarification / Council record / guidance / portal advisory). The UI shows it on each source, and the answer prompt tells the model that Council papers and portal advisories are not law.
 
 Acts and Rules come from the site's **section pages**, not the whole-Act PDFs. The PDFs are years stale (the CGST Act PDF is as of Sep 2022). The section pages are current and carry every amendment footnote with its "w.e.f." date.

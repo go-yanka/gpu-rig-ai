@@ -4,6 +4,8 @@
     python gst_rag/sources_extra.py council     # meetings (agenda + minutes), FAQs, Council circulars/advisories
     python gst_rag/sources_extra.py gstn        # GSTN advisories (needs Playwright + Chromium; the portal's WAF
                                                 #  rejects plain HTTP clients, so we read its JSON from a real browser)
+    python gst_rag/sources_extra.py drive [--folder ID]   # a public ("anyone with the link") Google Drive folder
+                                                #  of PDFs, e.g. Vinamr's "GST Project 16-12-2026"
     python gst_rag/sources_extra.py report
 
 Writes data/inventory_extra.jsonl (one record per document, same fields as data/inventory.jsonl, so
@@ -231,6 +233,52 @@ def gstn() -> list[dict]:
     return recs
 
 
+VINAMR_FOLDER = '1RGLrR_eGUrgxNZjp1v5IV6Z70ccOzkMC'  # "GST Project 16-12-2026", shared by Vinamr ji
+
+# Drive files are classified from their titles. Statute PDFs are law but may be older consolidations than
+# CBIC's section pages; GSTAT papers are official notices; handbooks and guides are expert commentary.
+_DRIVE_RULES = [
+    ('commentary', re.compile(r'handbook|guide|judicial and advance rulings|paradigm shift', re.I)),
+    ('gstat_notice', re.compile(r'gstat|appellate tribunal|benches|roster|help desk|vice president', re.I)),
+    ('statute_pdf', re.compile(r'\bact\b|act,|rules,?\s*20\d\d|^cgst-20\d\d|finance act|settlement of funds', re.I)),
+    ('commentary', re.compile(r'.', re.I)),
+]
+
+
+_KNOWN_TITLES = {'Volume I': 'ICAI Background Material on GST, Volume I',
+                 'Volume II': 'ICAI Background Material on GST, Volume II'}
+
+
+def _drive_title(name: str) -> str:
+    t = re.sub(r'\.pdf$', '', name, flags=re.I)
+    t = re.sub(r'^\d{6,}_[A-Za-z0-9]+_', '', t)          # upload prefixes like 1796807479_FVkUZnpo_
+    t = re.sub(r'\s*\(\d\)$', '', t)                         # "(1)" copies
+    t = re.sub(r'1[78]\d{8}$', '', t).replace('_', ' ')     # trailing upload timestamps (Unix seconds)
+    t = re.sub(r'\s+', ' ', t).strip(' -')
+    return _KNOWN_TITLES.get(t, t)
+
+
+def drive(folder: str) -> list[dict]:
+    """List a public Drive folder (no sign-in: Drive's embedded folder view) and describe each PDF."""
+    page = _get(f'https://drive.google.com/embeddedfolderview?id={folder}').text
+    soup = BeautifulSoup(page, 'lxml')
+    recs = []
+    for a in soup.select('a[href*="/file/d/"]'):
+        fid = re.search(r'/file/d/([\w-]+)', a['href']).group(1)
+        name = (a.select_one('.flip-entry-title') or a).get_text(strip=True)
+        if not name.lower().endswith('.pdf'):
+            continue
+        title = _drive_title(name)
+        kind = next(k for k, rx in _DRIVE_RULES if rx.search(title) and (k != 'statute_pdf' or 'gstat' not in title.lower()))
+        recs.append({'kind': kind, 'source': 'Vinamr Drive folder', 'series': {'gstat_notice': 'GSTAT',
+                     'statute_pdf': 'Statute (PDF)', 'commentary': 'Commentary / guide'}[kind],
+                     'number': None, 'date': None, 'title': title, 'drive_file_id': fid, 'drive_folder': folder,
+                     'file_name': name, 'url': f'https://drive.google.com/file/d/{fid}/view',
+                     'download_url': f'https://drive.usercontent.google.com/download?id={fid}&export=download&confirm=t',
+                     'path_en': f'drive/{folder}/{fid}_{_fname(name)}', 'doc_id': f'{kind}:{fid}'})
+    return recs
+
+
 def _merge(new: list[dict], kinds: set[str]) -> None:
     old = [json.loads(l) for l in INV.open(encoding='utf-8')] if INV.exists() else []
     keep = [r for r in old if r['kind'] not in kinds]
@@ -240,7 +288,7 @@ def _merge(new: list[dict], kinds: set[str]) -> None:
     for r in new:
         try:
             if r['path_en'].endswith('.pdf'):
-                sha, n = _save(r['url'], r['path_en'])
+                sha, n = _save(r.get('download_url') or r['url'], r['path_en'])
             else:
                 b = (RAW / r['path_en']).read_bytes()
                 sha, n = hashlib.sha256(b).hexdigest(), len(b)
@@ -282,10 +330,13 @@ def report() -> None:
 
 def main() -> None:
     ap = argparse.ArgumentParser()
-    ap.add_argument('cmd', choices=['council', 'gstn', 'report'])
+    ap.add_argument('cmd', choices=['council', 'gstn', 'drive', 'report'])
+    ap.add_argument('--folder', default=VINAMR_FOLDER)
     a = ap.parse_args()
     if a.cmd == 'council':
         _merge(council(), {'council_agenda', 'council_minutes', 'council_faq', 'council_circular'})
+    elif a.cmd == 'drive':
+        _merge(drive(a.folder), {'gstat_notice', 'statute_pdf', 'commentary'})
     elif a.cmd == 'gstn':
         _merge(gstn(), {'gstn_advisory'})
     else:

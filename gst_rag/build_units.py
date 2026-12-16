@@ -40,11 +40,14 @@ def uid(*parts) -> str:
 AUTHORITY = {'act_section': 'law', 'rule_section': 'law', 'notification': 'law',
              'circular': 'clarification', 'instruction': 'clarification', 'order': 'law',
              'council_minutes': 'council_record', 'council_agenda': 'council_record',
-             'council_faq': 'guidance', 'council_circular': 'guidance', 'gstn_advisory': 'portal_advisory'}
+             'council_faq': 'guidance', 'council_circular': 'guidance', 'gstn_advisory': 'portal_advisory',
+             'statute_pdf': 'law', 'gstat_notice': 'official_notice', 'commentary': 'commentary'}
 AUTHORITY_LABEL = {'law': 'Law', 'clarification': 'CBIC clarification',
                    'council_record': 'GST Council record (recommendation, not law)',
                    'guidance': 'GST Council guidance (not law)',
-                   'portal_advisory': 'GSTN portal advisory (procedure, not law)'}
+                   'portal_advisory': 'GSTN portal advisory (procedure, not law)',
+                   'official_notice': 'GSTAT notice/order (official, administrative)',
+                   'commentary': 'Expert commentary (interpretation, not law)'}
 
 
 def _extra_citation(doc: dict) -> str | None:
@@ -60,6 +63,8 @@ def _extra_citation(doc: dict) -> str | None:
         return f"GST Council Circular/Advisory No. {doc.get('number')}{on}"
     if k == 'gstn_advisory':
         return f"GSTN Advisory: {doc.get('title')}{on}"
+    if k in ('statute_pdf', 'gstat_notice', 'commentary'):
+        return doc.get('title')
     return None
 
 
@@ -87,12 +92,14 @@ def citation(doc: dict, sub: str | None = None) -> str:
 
 def header(doc: dict, sub: str | None = None) -> str:
     bits = [citation(doc, sub)]
-    if doc.get('title') and doc['kind'] not in ('council_faq', 'gstn_advisory'):
+    if doc.get('title') and doc['kind'] not in ('council_faq', 'gstn_advisory', 'statute_pdf', 'gstat_notice', 'commentary'):
         bits.append(doc['title'])
     if doc['kind'] in ('council_minutes', 'council_agenda') and doc.get('venue'):
         bits.append(f"Venue: {doc['venue']}")
     if doc['kind'] == 'gstn_advisory' and doc.get('module'):
         bits.append(f"Module: {doc['module']}")
+    if doc['kind'] == 'statute_pdf':
+        bits.append('Statute text as published in this PDF (the CBIC section pages carry the current amended text)')
     if AUTHORITY.get(doc['kind']) not in (None, 'law', 'clarification'):
         bits.append(AUTHORITY_LABEL[AUTHORITY[doc['kind']]])
     if doc['kind'] == 'notification' and doc.get('series'):

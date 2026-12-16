@@ -65,7 +65,9 @@ Rules:
 6. End with **Conclusion:** one sentence. Under 350 words in total.
 7. Weigh sources by authority: Acts, Rules and notifications are law; CBIC circulars are binding
    clarifications for officers. GST Council agenda/minutes, FAQs and GSTN portal advisories are NOT law:
-   cite them as background, recommendations or procedure and say so, never as the legal rule itself."""
+   cite them as background, recommendations or procedure and say so, never as the legal rule itself.
+   Expert commentary (handbooks, guides) is interpretation: attribute it ("according to <title>"),
+   and prefer the Act, Rule or notification it discusses when that is among the sources."""
 
 
 def llm(system: str, user: str, max_tokens: int = 900, as_json: bool = False) -> str:
